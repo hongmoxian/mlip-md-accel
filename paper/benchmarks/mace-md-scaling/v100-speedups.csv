@@ -1,0 +1,5 @@
+gpu,system,model,speedup_1_over_3,speedup_1_over_5,speedup_3_over_5
+Tesla V100-SXM2-16GB,water5184,small,,,1.4931113115598384
+Tesla V100-SXM2-16GB,water5184,medium,,,
+Tesla V100-SXM2-16GB,sto5000,small,,,1.696670197910146
+Tesla V100-SXM2-16GB,sto5000,medium,,,
