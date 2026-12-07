@@ -70,7 +70,7 @@ def _checked_calculator(framework, checkpoint, atoms):
         raise ValueError(
             "requires an unconstrained, fully periodic structure with a full-rank cell"
         )
-    from .qualified_models import CHECKPOINTS, MACE_MEDIUM
+    from .qualified_models import CHECKPOINTS, MACE_MEDIUM, MACE_OFF23_MEDIUM, MACE_OMAT0_MEDIUM
 
     if framework not in CHECKPOINTS:
         raise ValueError("choose mace, sevennet or dpa4")
@@ -80,7 +80,7 @@ def _checked_calculator(framework, checkpoint, atoms):
             digest.update(chunk)
     known = {CHECKPOINTS[framework]}
     if framework == "mace":
-        known.add(MACE_MEDIUM)
+        known.update((MACE_MEDIUM, MACE_OFF23_MEDIUM, MACE_OMAT0_MEDIUM))
     if digest.hexdigest() not in known:
         raise ValueError(f"unqualified {framework} checkpoint")
     return official_calculator(framework, checkpoint)

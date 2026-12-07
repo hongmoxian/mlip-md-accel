@@ -23,7 +23,7 @@ def configure_kernels(atoms, calculator, stack, *, volume):
     layout, stress = SimpleNamespace(), {}
     stack.enter_context(optimized_model(model, "both", atoms.numbers))
     stack.enter_context(install_exact_packed_radials(model, tangent=True))
-    stack.enter_context(explicit_cutoff(model, calculator.r_max))
+    stack.enter_context(explicit_cutoff(model, calculator.r_max, atoms.numbers))
     stack.enter_context(install_grouped_first(model, atoms.numbers, fold_linear=True,
                                               layout=layout, moments=TiledMoments))
 

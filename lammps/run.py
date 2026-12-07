@@ -16,6 +16,8 @@ DATA = ROOT.parent / "paper" / "benchmarks" / "lammps" / "inputs"
 CASES = {
     "cu": (ROOT / "examples/cu.data", "Cu", 108, 5, 24),
     "au-water": (DATA / "au-water.data", "Au O H", 192, 5, 48),
+    "water24": (DATA / "water24.data", "H O", 24, 16, 64),
+    "sto40": (DATA / "sto40.data", "Sr Ti O", 40, 16, 64),
     "water648": (DATA / "water648.data", "O H", 648, 16, 64),
     "water5184": (DATA / "water5184.data", "O H", 5184, 16, 64),
     "sto625": (DATA / "sto625.data", "Sr Ti O", 625, 16, 64),
@@ -65,6 +67,11 @@ def input_text(case, model, paths, *, ensemble="nve", warmup=None, steps=None, s
         if "xy xz yz" not in data.read_text():
             box_command = "change_box all triclinic\n"
         integrator = "npt temp 300 300 0.05 tri 1 1 0.5 tchain 3 pchain 3 mtk yes"
+    velocity = ""
+    if case in ("water24", "sto40"):
+        velocity = "velocity all create 300 80931 mom yes rot no dist gaussian\n"
+        if ensemble == "npt":
+            integrator = "npt temp 300 300 0.1 tri 1.0 1.0 1.0"
     options = [f'jit_device_artifact "{paths["R1"]}" jit_device_blocks_per_compute_unit 8',
                f'jit_r0_device_artifact "{paths["R0"]}" jit_r0_device_blocks_per_compute_unit 4 jit_r0_device_schedule receiver-edge16',
                f'paper_speed_m1 "{paths["M1"]}"']
@@ -88,7 +95,7 @@ pair_coeff * * "{model}" {symbols}
 neighbor 1.0 bin
 neigh_modify every 1 delay 0 check yes
 timestep 0.0005
-fix integrate all {integrator}
+{velocity}fix integrate all {integrator}
 compute cfg all pressure NULL pair
 thermo_style custom step atoms pe c_cfg[1] c_cfg[2] c_cfg[3] c_cfg[4] c_cfg[5] c_cfg[6]
 thermo_modify norm no format float %.17g
@@ -100,10 +107,11 @@ clear
 """
 
 
-def measure(lmp, model, directory, case, route, *, ensemble="nve", warmup=None, steps=None, sampler="auto"):
+def measure(lmp, model, directory, case, route, *, ensemble="nve", warmup=None, steps=None, sampler="auto",
+            reuse_changing_cell=False):
     _, _, atoms, _, default_steps = CASES[case]
     steps = default_steps if steps is None else steps
-    flat = ensemble == "nve" and route in "CD"
+    flat = route in "CD" and (ensemble == "nve" or reuse_changing_cell)
     paths = modules_for(directory, model, route, case == "cu")
     if sampler == "auto":
         sampler = "pair" if (directory / "spline-rows.json").is_file() and has_pair_sampler(lmp) else "standard"
@@ -151,6 +159,8 @@ def main():
     p.add_argument("--case", choices=CASES, default="cu")
     p.add_argument("--route", choices=("A", "B", "C", "matched"), default="C")
     p.add_argument("--ensemble", choices=("nve", "npt"), default="nve")
+    p.add_argument("--reuse-changing-cell", action="store_true",
+                   help="use the triclinic geometry patch for route C/D in NPT")
     p.add_argument("--sampler", choices=("auto", "pair", "standard"), default="auto",
                    help="use the pair tally collector when the row-aware executable provides it")
     p.add_argument("--warmup", type=int, help="number of untimed warmup steps")
@@ -166,7 +176,8 @@ def main():
     for window, order in enumerate(orders, start=1):
         for route in order:
             timing = measure(args.lmp.resolve(), args.model.resolve(), args.modules.resolve(), args.case, route,
-                             ensemble=args.ensemble, warmup=args.warmup, steps=args.steps, sampler=args.sampler)
+                             ensemble=args.ensemble, warmup=args.warmup, steps=args.steps, sampler=args.sampler,
+                             reuse_changing_cell=args.reuse_changing_cell)
             print(json.dumps(dict(case=args.case, ensemble=args.ensemble, window=window, route=route, **timing)), flush=True)
 
 
