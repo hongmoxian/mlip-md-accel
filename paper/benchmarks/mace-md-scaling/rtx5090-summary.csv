@@ -1,0 +1,17 @@
+gpu,system,model,route,status,completed_windows,median_ms,peak_MiB,last_observed_peak_before_OOM_MiB,failed_phase,failed_window
+NVIDIA GeForce RTX 5090,water5184,small,1,ok,8,230.7265625,19806,,,
+NVIDIA GeForce RTX 5090,water5184,small,3,ok,8,130.052421875,12418,,,
+NVIDIA GeForce RTX 5090,water5184,small,4,ok,8,66.34671875000001,2528,,,
+NVIDIA GeForce RTX 5090,water5184,small,5,ok,8,40.4778125,1752,,,
+NVIDIA GeForce RTX 5090,water5184,medium,1,OOM,0,,,31228,check,0
+NVIDIA GeForce RTX 5090,water5184,medium,3,ok,8,242.37890625,26046,,,
+NVIDIA GeForce RTX 5090,water5184,medium,4,ok,8,119.0859375,3508,,,
+NVIDIA GeForce RTX 5090,water5184,medium,5,ok,8,100.46968749999999,2346,,,
+NVIDIA GeForce RTX 5090,sto5000,small,1,ok,8,224.38046875,22002,,,
+NVIDIA GeForce RTX 5090,sto5000,small,3,ok,8,115.020625,10706,,,
+NVIDIA GeForce RTX 5090,sto5000,small,4,ok,8,52.484296875,3486,,,
+NVIDIA GeForce RTX 5090,sto5000,small,5,ok,8,30.924921875000003,1900,,,
+NVIDIA GeForce RTX 5090,sto5000,medium,1,OOM,0,,,29978,time,1
+NVIDIA GeForce RTX 5090,sto5000,medium,3,ok,8,211.5390625,22168,,,
+NVIDIA GeForce RTX 5090,sto5000,medium,4,ok,8,91.05328125,5024,,,
+NVIDIA GeForce RTX 5090,sto5000,medium,5,ok,8,75.398046875,2476,,,

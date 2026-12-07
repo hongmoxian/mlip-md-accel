@@ -1,0 +1,17 @@
+gpu,system,model,route,status,completed_windows,median_ms,peak_MiB,last_observed_peak_before_OOM_MiB,failed_phase,failed_window
+Tesla V100-SXM2-16GB,water5184,small,1,OOM,0,,,13122,check,0
+Tesla V100-SXM2-16GB,water5184,small,3,ok,8,78.368046875,12122,,,
+Tesla V100-SXM2-16GB,water5184,small,4,ok,8,113.11296875,2282,,,
+Tesla V100-SXM2-16GB,water5184,small,5,ok,8,52.48640625,1508,,,
+Tesla V100-SXM2-16GB,water5184,medium,1,OOM,0,,,13642,check,0
+Tesla V100-SXM2-16GB,water5184,medium,3,OOM,0,,,15928,time,1
+Tesla V100-SXM2-16GB,water5184,medium,4,ok,8,156.91328125,3260,,,
+Tesla V100-SXM2-16GB,water5184,medium,5,ok,8,102.579140625,2100,,,
+Tesla V100-SXM2-16GB,sto5000,small,1,OOM,0,,,10516,check,0
+Tesla V100-SXM2-16GB,sto5000,small,3,ok,8,66.06515625,10410,,,
+Tesla V100-SXM2-16GB,sto5000,small,4,ok,8,86.822265625,3238,,,
+Tesla V100-SXM2-16GB,sto5000,small,5,ok,8,38.938125,1654,,,
+Tesla V100-SXM2-16GB,sto5000,medium,1,OOM,0,,,10540,check,0
+Tesla V100-SXM2-16GB,sto5000,medium,3,OOM,0,,,14116,time,1
+Tesla V100-SXM2-16GB,sto5000,medium,4,ok,8,126.05390625,4776,,,
+Tesla V100-SXM2-16GB,sto5000,medium,5,ok,8,80.18921875000001,2232,,,

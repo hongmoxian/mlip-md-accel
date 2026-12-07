@@ -1,5 +1,20 @@
 # Run the single-GPU NVE scaling comparison
 
+## Reproduce the four LAMMPS routes
+
+Use the input preparation and CPU reference below. All four routes use the same FP64 checkpoint within a system and model size. Set `PAIR1` to the ML-IAP-enabled LAMMPS executable and `MLIAP_MODEL` to the unified ML-IAP export of that checkpoint. The embedded interpreter needs the Python installation and packages used to build ML-IAP. Set `PAIR4` to the LAMMPS executable built with the stock Symmetrix-XL v0.2.0 pair and library (upstream revision `95b1f33aaa7c8c918723ca475033ddd41939adef`). The stock pair uses the matching `r1-upstream.cubin` from the model's architecture-specific module directory. Routes 3 and 5 use the executable variables and compact exports described below.
+
+After generating the reference in the working directory, run:
+
+```bash
+python "$bench/lmp-controls/matrix.py" "$case" "$size" --routes 1 3 4 5
+python "$bench/lmp-controls/collect.py" "$PWD" --arch "$ARCH"
+```
+
+Run the first command for each system and model size before running the collector. Keep any historical ASE results in a separate working directory or keep the original directory layout. The runner stores the ML-IAP and upstream XL controls under the `-lammps` suffix and accepts a subset of routes for a retry. The published data reuse earlier route 3 and 5 windows. The controls ran in separate allocations. Speedups divide the two medians on the same GPU model.
+
+## Historical ASE comparison and shared input preparation
+
 Use the same FP64 Small or Medium checkpoint for all three routes. Route 1 uses standard ASE VelocityVerlet with MACECalculator. Route 3 uses the LAMMPS ase54 pair. Route 5 uses the native LAMMPS XL runtime with compiled message kernels, shared spline rows and the global pair tally fix. Both LAMMPS routes request pair energy and configurational pressure every step.
 
 1. Create an empty working directory and link the repository there as `checkout`. Install the [MACE runtime](../../../README.md) and build [the ase54 executable](../../../lammps/native_mace_gpu/ase54/README.md) and [the row-aware XL executable](../../../docs/xl.md) for the allocated GPU. Add the project and the ase54 Python modules to the Python environment used by the embedded interpreter. A single MPI rank and one GPU are required.
