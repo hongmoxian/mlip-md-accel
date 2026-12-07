@@ -21,20 +21,39 @@ The independent 5+4 runtime reads the original checkpoint. ASE and the LAMMPS `a
 
 ## With XL and spline-row sharing
 
-Both interfaces use the same checkpoint-specific compact export, 8,192 spline knots, generated CUDA modules and shared radial rows. Each entry is one window after five warmup steps. The interfaces ran in separate GPU allocations. The ASE NPT times use the moving-cell reuse implementation.
+Both interfaces use the same checkpoint-specific compact export, 8,192 spline knots, generated CUDA modules and shared radial rows. ASE entries use one window. LAMMPS entries are medians of two windows with the native pair tally collector. Each window starts from the common input and contains five warmup steps followed by 5,000 timed steps. The ASE and LAMMPS allocations were separate.
 
 | Model | System | Ensemble | ASE (ms/step) | LAMMPS (ms/step) | LAMMPS / ASE throughput |
 |---|---|---|---:|---:|---:|
-| Small | Cu (108) | NVE | 2.222 | 2.824 | 0.787× |
-| Small | Cu (108) | NPT | 4.485 | 2.769 | 1.620× |
-| Small | Au/water (192) | NVE | 2.452 | 2.929 | 0.837× |
-| Small | Au/water (192) | NPT | 4.098 | 3.038 | 1.349× |
-| Medium | Cu (108) | NVE | 4.283 | 3.770 | 1.136× |
-| Medium | Cu (108) | NPT | 5.356 | 4.101 | 1.306× |
-| Medium | Au/water (192) | NVE | 4.539 | 4.885 | 0.929× |
-| Medium | Au/water (192) | NPT | 6.845 | 5.264 | 1.300× |
+| Small | Cu (108) | NVE | 2.222 | 1.790 | 1.242× |
+| Small | Cu (108) | NPT | 4.485 | 2.177 | 2.060× |
+| Small | Au/water (192) | NVE | 2.452 | 2.276 | 1.077× |
+| Small | Au/water (192) | NPT | 4.098 | 2.359 | 1.737× |
+| Medium | Cu (108) | NVE | 4.283 | 3.092 | 1.385× |
+| Medium | Cu (108) | NPT | 5.356 | 3.387 | 1.582× |
+| Medium | Au/water (192) | NVE | 4.539 | 4.310 | 1.053× |
+| Medium | Au/water (192) | NPT | 6.845 | 4.718 | 1.451× |
 
 [Individual timing windows](timings-xl.csv). The interface comparison includes each integrator and its geometry updates.
+
+### LAMMPS collection of global pair tallies
+
+Each row compares the original `fix ave/time` input to `fix xl/pair/observables` on the same V100 using the same executable and modules. Each block contains two 5,000-step windows per sampler. The order was reversed for the second pair of windows. Both samplers collect potential energy and all six configurational pressure components every step, alongside the forces used by the integrator. The pair supplies the full potential energy in these MACE-only inputs.
+
+| Model | System | Ensemble | Standard (ms/step) | Pair collector (ms/step) | Speedup | Modify, standard → pair (ms/step) |
+|---|---|---|---:|---:|---:|---:|
+| Small | Cu (108) | NVE | 2.546 | 1.790 | 1.42× | 0.738 → 0.015 |
+| Small | Cu (108) | NPT | 2.790 | 2.177 | 1.28× | 0.851 → 0.111 |
+| Small | Au/water (192) | NVE | 3.239 | 2.276 | 1.42× | 0.735 → 0.011 |
+| Small | Au/water (192) | NPT | 3.535 | 2.359 | 1.50× | 0.850 → 0.109 |
+| Medium | Cu (108) | NVE | 4.165 | 3.092 | 1.35× | 0.726 → 0.011 |
+| Medium | Cu (108) | NPT | 4.347 | 3.387 | 1.28× | 0.840 → 0.110 |
+| Medium | Au/water (192) | NVE | 4.985 | 4.310 | 1.16× | 0.726 → 0.011 |
+| Medium | Au/water (192) | NPT | 5.445 | 4.718 | 1.15× | 0.847 → 0.110 |
+
+A separate control ran the **same collector** with all atom-array synchronization masks and with empty masks. For Medium NPT, the median Modify time fell from 0.870 to 0.108 ms/step on Cu and from 0.889 to 0.109 ms/step on Au/water. Each setting used two 1,024-step windows per system. LAMMPS reports these host-side phase timings; the complete loop time includes GPU execution and synchronization. [Matched windows and phase timings](lammps-xl-sampling.csv) · [Mask-only control](lammps-xl-masks.csv)
+
+The integration test compares the seven sampled values against the standard LAMMPS thermodynamic computes every step, including after removing and recreating the fix. Energies, all atomic force components and configurational stresses on one 5,000-step endpoint per condition were also checked against the original FP64 MACE model on the same cell and coordinates. The largest absolute differences were 5.99 × 10⁻⁹ eV/atom in energy, 1.23 × 10⁻⁷ eV/Å in force and 3.05 × 10⁻¹⁰ eV/Å³ in stress. [Integration test](../../../tests/test_lammps_xl_observables.py) · [End-frame errors](lammps-xl-sampling-validation.csv) · [Usage](../../../docs/xl.md#collect-energy-and-configurational-pressure-every-lammps-step)
 
 ### ASE graph reuse in fully flexible NPT
 
@@ -51,7 +70,7 @@ Each row compares two ASE runs from the same starting coordinates and velocities
 
 ### Peak GPU memory from spline-row sharing
 
-Each entry shows the per-process peak with dense rows followed by the peak with shared rows, in MiB. Each pair used the same compiled modules and start state. The four ASE NPT pairs were remeasured with graph reuse. NVML sampled the process approximately every 10 ms from startup to exit in separate 16-step runs.
+Each entry shows the per-process peak with dense rows followed by the peak with shared rows, in MiB. Each pair used the same compiled modules and start state. The ASE NPT pairs use moving-cell graph reuse. The eight LAMMPS pairs were remeasured with the new pair tally collector. NVML sampled the process approximately every 10 ms from startup to exit in separate 16-step runs.
 
 | Model | System | ASE NVE | ASE NPT | LAMMPS NVE | LAMMPS NPT | Saved (MiB) |
 |---|---|---:|---:|---:|---:|---:|
@@ -60,7 +79,7 @@ Each entry shows the per-process peak with dense rows followed by the peak with 
 | Medium | Cu | 1,306 → 1,306 | 1,306 → 1,306 | 1,308 → 1,308 | 1,308 → 1,308 | 0 |
 | Medium | Au/water | 3,848 → 1,480 | 3,848 → 1,480 | 3,848 → 1,480 | 3,852 → 1,484 | 2,368 |
 
-For Au/water, the two radial layers stored 3 of 9 and 1 of 6 logical rows. Cu already had one physical row in each layer. Across all 16 matched on/off final frames, maximum absolute differences were 3.41 × 10⁻¹³ eV in total energy, 1.10 × 10⁻¹² eV/Å in force and 4.74 × 10⁻¹⁵ eV/Å³ in configurational stress. The separate comparison of eight packed ASE frames against original MACE includes the XL spline approximation. [Dense and shared-row checks](xl-spline-checks.csv) · [XL versus original MACE](xl-vs-mace.csv)
+For Au/water, the two radial layers stored 3 of 9 and 1 of 6 logical rows. Cu already had one physical row in each layer. Across all 16 matched on/off final frames, maximum absolute differences were 4.55 × 10⁻¹³ eV in total energy, 1.10 × 10⁻¹² eV/Å in force and 4.74 × 10⁻¹⁵ eV/Å³ in configurational stress. The separate comparison of eight packed ASE frames against original MACE includes the XL spline approximation. [Dense and shared-row checks](xl-spline-checks.csv) · [XL versus original MACE](xl-vs-mace.csv)
 
 ## Run conditions and numerical verification
 
@@ -97,3 +116,5 @@ python paper/benchmarks/mace-md-v100/ase_xl.py --model "$compact" --modules "$mo
 python lammps/run.py --lmp "$runtime/lmp-rows" --model "$compact" --modules "$modules" \
     --case cu --route C --ensemble nve --warmup 5 --steps 5000
 ```
+
+For a paired LAMMPS timing, use the same executable, compact export, modules and GPU allocation. Run the command above in the order `--sampler standard`, `--sampler pair`, `--sampler pair`, `--sampler standard`. Reverse the sampler order in alternate blocks. The [per-step native test](../../../tests/test_lammps_xl_observables.py) accepts the executable, compact model and module directory through `MACE_XL_LMP`, `MACE_XL_COMPACT` and `MACE_XL_MODULES`.

@@ -51,6 +51,22 @@ The [paired V100 timings and validation](../paper/benchmarks/mace-md-v100/README
 
 A line beginning with `XL_PACKED_ROWS` reports physical and logical row counts and the coefficient bytes saved. Set `MLIP_XL_SPLINE_ROWS=off` before launch to measure the same kernels with dense tables. To reuse a previously qualified Small build, add `--base-modules /path/to/xl-kernels` when preparing the new directory.
 
+## Collect energy and configurational pressure every LAMMPS step
+
+Rebuild `lmp-rows` with the `build_xl_rows.py` command above to install `fix xl/pair/observables`. Existing compact exports and CUDA modules can be reused. With shared-row modules, `lammps/run.py` detects the fix in the executable and reports `"sampler": "pair"` in its output. An older executable uses the standard sampler. Set `--sampler standard` or `--sampler pair` to select the implementation for a comparison.
+
+In a custom input, install the fix after defining the potential. It requests the pair energy and global virial on every step even when thermo output is infrequent. The seven vector entries contain the pair potential energy followed by the pair contribution to pressure in LAMMPS order (xx, yy, zz, xy, xz, yz). With `units metal`, these have units of eV and bar. Use the standard LAMMPS thermodynamic computes for a total that also includes kinetic, bonded, long-range, or other fix contributions.
+
+```lammps
+fix sample all xl/pair/observables
+thermo_style custom step f_sample[1] f_sample[2] f_sample[3] f_sample[4] f_sample[5] f_sample[6] f_sample[7]
+thermo_modify norm no
+thermo 1000
+run 5000
+```
+
+The fix uses LAMMPS's `pe pair` and `pressure NULL pair` computes. Its Kokkos data masks are empty because those two computes access global tallies. The compute IDs derived from the fix ID (`sample_pair_pe` and `sample_pair_pressure` in this example) belong to the fix until it is removed.
+
 ## Reproduce the original Small fixed-cell paper configuration
 
 Use the MACE CUDA environment described in the README, a CUDA toolkit with SM70 support, and the MACE-MP-0 Small checkpoint. Run the following commands from the software checkout to prepare artifacts for the tested model and GPU. The export contains 8,192 radial spline knots. Set `checkpoint` to the original model file.

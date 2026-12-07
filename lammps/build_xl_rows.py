@@ -7,6 +7,13 @@ import subprocess
 import sysconfig
 
 
+def target_flags(directory):
+    options = dict(line.split(" = ", 1) for line in (directory / "flags.make").read_text().splitlines()
+                   if " = " in line)
+    return [flag for key in ("CXX_DEFINES", "CXX_INCLUDES", "CXX_FLAGS")
+            for flag in shlex.split(options[key])]
+
+
 def main():
     p = ArgumentParser(description=__doc__)
     p.add_argument("--build", type=Path, required=True)
@@ -19,9 +26,7 @@ def main():
     build, root, patched, output = [x.resolve() for x in
         (a.build, a.xl_source, a.patched, a.output)]
     output.mkdir(parents=True, exist_ok=True)
-    options = dict(line.split(" = ", 1) for line in
-        (build/"libsymmetrix/CMakeFiles/symmetrix.dir/flags.make").read_text().splitlines() if " = " in line)
-    flags = sum((shlex.split(options[k]) for k in ("CXX_DEFINES", "CXX_INCLUDES", "CXX_FLAGS")), [])
+    flags = target_flags(build/"libsymmetrix/CMakeFiles/symmetrix.dir")
     link = [v for v in shlex.split((build/"CMakeFiles/lmp.dir/link.txt").read_text()) if not v.startswith("-Wl,--dependency-file")]
     cc = link[0]
     def compile_one(unit):
@@ -41,6 +46,11 @@ def main():
     pair_objects = [str(a.pair_object.resolve())] if a.pair_object else []
     link[index:index] = [*pair_objects, *native]
     if not a.bindings_only:
+        sampler = Path(__file__).with_name("fix_xl_pair_observables.cpp")
+        sampler_object = output / "fix_xl_pair_observables.o"
+        subprocess.run([cc, *target_flags(build/"CMakeFiles/lammps.dir"), "-c", sampler,
+                        "-o", sampler_object], cwd=build, check=True)
+        link.insert(index, str(sampler_object))
         subprocess.run(link, cwd=build, check=True)
     # The private Python extension uses XL's original bindings and the same core objects.
     # Module-local types keep it independent of the stock wheel that supplies the frontend.

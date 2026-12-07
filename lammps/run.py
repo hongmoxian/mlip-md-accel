@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from functools import lru_cache
 import re
 import subprocess
 import tempfile
@@ -45,7 +46,15 @@ def modules_for(directory, model, route, cu):
     return paths
 
 
-def input_text(case, model, paths, *, ensemble="nve", warmup=None, steps=None):
+@lru_cache(maxsize=8)
+def has_pair_sampler(lmp):
+    help_text = subprocess.run([lmp, "-help"], stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, text=True, check=True).stdout
+    # LAMMPS appends an asterisk to styles registered through its plugin registry.
+    return any(token.rstrip("*") == "xl/pair/observables" for token in help_text.split())
+
+
+def input_text(case, model, paths, *, ensemble="nve", warmup=None, steps=None, sampler="standard"):
     data, symbols, _, default_warmup, default_steps = CASES[case]
     warmup = default_warmup if warmup is None else warmup
     steps = default_steps if steps is None else steps
@@ -61,6 +70,13 @@ def input_text(case, model, paths, *, ensemble="nve", warmup=None, steps=None):
                f'paper_speed_m1 "{paths["M1"]}"']
     if "M0" in paths:
         options.append(f'jit_m0_device_artifact "{paths["M0"]}" jit_m0_device_blocks_per_compute_unit 2 jit_m0_device_schedule chunk32')
+    if sampler == "pair":
+        sample = "fix sample all xl/pair/observables"
+    elif sampler == "standard":
+        sample = ("variable ep equal pe\n"
+                  "fix sample all ave/time 1 1 1 v_ep c_cfg[1] c_cfg[2] c_cfg[3] c_cfg[4] c_cfg[5] c_cfg[6]")
+    else:
+        raise ValueError(f"Unknown sampler {sampler}")
     return f"""units metal
 atom_style atomic
 atom_modify map array
@@ -76,8 +92,7 @@ fix integrate all {integrator}
 compute cfg all pressure NULL pair
 thermo_style custom step atoms pe c_cfg[1] c_cfg[2] c_cfg[3] c_cfg[4] c_cfg[5] c_cfg[6]
 thermo_modify norm no format float %.17g
-variable ep equal pe
-fix sample all ave/time 1 1 1 v_ep c_cfg[1] c_cfg[2] c_cfg[3] c_cfg[4] c_cfg[5] c_cfg[6]
+{sample}
 thermo 1000000
 run {warmup} post no
 run {steps} pre no post yes
@@ -85,15 +100,18 @@ clear
 """
 
 
-def measure(lmp, model, directory, case, route, *, ensemble="nve", warmup=None, steps=None):
+def measure(lmp, model, directory, case, route, *, ensemble="nve", warmup=None, steps=None, sampler="auto"):
     _, _, atoms, _, default_steps = CASES[case]
     steps = default_steps if steps is None else steps
     flat = ensemble == "nve" and route in "CD"
     paths = modules_for(directory, model, route, case == "cu")
+    if sampler == "auto":
+        sampler = "pair" if (directory / "spline-rows.json").is_file() and has_pair_sampler(lmp) else "standard"
     env = dict(os.environ, OMP_NUM_THREADS="1", MLIP_LMP_FLAT_EDGE_REFRESH=str(int(flat)))
     with tempfile.TemporaryDirectory() as work:
         script = Path(work) / "in.md"
-        script.write_text(input_text(case, model, paths, ensemble=ensemble, warmup=warmup, steps=steps))
+        script.write_text(input_text(case, model, paths, ensemble=ensemble, warmup=warmup, steps=steps,
+                                     sampler=sampler))
         result = subprocess.run([lmp, "-k", "on", "g", "1", "-sf", "kk", "-pk", "kokkos",
                                  "neigh", "half", "newton", "on", "-in", str(script),
                                  "-log", "none"], cwd=work, env=env, text=True,
@@ -121,7 +139,8 @@ def measure(lmp, model, directory, case, route, *, ensemble="nve", warmup=None, 
     if not loops or tuple(map(int, loops[-1][1:])) != (1, steps, atoms):
         raise ValueError("timing window does not match the requested system")
     builds = int(re.findall(r"Neighbor list builds\s*=\s*(\d+)", log)[-1])
-    return {"ms_per_step": 1000 * float(loops[-1][0]) / steps, "neighbor_rebuilds": builds}
+    return {"ms_per_step": 1000 * float(loops[-1][0]) / steps, "neighbor_rebuilds": builds,
+            "sampler": sampler}
 
 
 def main():
@@ -132,6 +151,8 @@ def main():
     p.add_argument("--case", choices=CASES, default="cu")
     p.add_argument("--route", choices=("A", "B", "C", "matched"), default="C")
     p.add_argument("--ensemble", choices=("nve", "npt"), default="nve")
+    p.add_argument("--sampler", choices=("auto", "pair", "standard"), default="auto",
+                   help="use the pair tally collector when the row-aware executable provides it")
     p.add_argument("--warmup", type=int, help="number of untimed warmup steps")
     p.add_argument("--steps", type=int, help="number of measured MD steps")
     args = p.parse_args()
@@ -145,7 +166,7 @@ def main():
     for window, order in enumerate(orders, start=1):
         for route in order:
             timing = measure(args.lmp.resolve(), args.model.resolve(), args.modules.resolve(), args.case, route,
-                             ensemble=args.ensemble, warmup=args.warmup, steps=args.steps)
+                             ensemble=args.ensemble, warmup=args.warmup, steps=args.steps, sampler=args.sampler)
             print(json.dumps(dict(case=args.case, ensemble=args.ensemble, window=window, route=route, **timing)), flush=True)
 
 
