@@ -2,6 +2,8 @@
 
 Times cover one complete MD step on a single Tesla V100-SXM2 (16 GB) in FP64. Each window contains 5,000 timed steps of 0.5 fs (2.5 ps). The throughput ratio is the ASE time divided by the LAMMPS time. A value above one means LAMMPS completed more steps per second. The comparison uses the optimized ASE interface in the same table as its baseline.
 
+[Speedups relative to original MACE](original-mace-reference.md) use the archived short-window reference for each available model, system and ensemble.
+
 ## Without XL
 
 The independent 5+4 runtime reads the original checkpoint. ASE and the LAMMPS `ase54` pair select the message kernels from the model representation. Each entry is the median of two windows with 16 warmup steps each.
