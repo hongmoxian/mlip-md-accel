@@ -1,18 +1,12 @@
-"""MACE-MP-0 Small energy, force and stress evaluator for a fully flexible cell."""
-
-from types import SimpleNamespace
+"""MACE-MP-0 Small and Medium energy, force and stress evaluator for a fully flexible cell."""
 
 import numpy as np
 import torch
 from ase.calculators.calculator import Calculator, all_changes
 from ase.stress import full_3x3_to_voigt_6_stress
-from mace_md_lab.candidate_replay import CandidateRunner, explicit_cutoff
+from mace_md_lab.candidate_replay import CandidateRunner
 from mace_md_lab.cell_topology import PeriodicCell, VerletTopology
-from mace_md_lab.edge_virial import install_edge_virial
-from mace_md_lab.exact_packed_radial import install_exact_packed_radials
-from mace_md_lab.grouped_first import install_grouped_first
-from mace_md_lab.grouped_second import install_second_interaction
-from mace_md_lab.transforms import optimized_model
+from mace_md_lab.fixed_mace.evaluate import configure_kernels
 
 
 class MovingRunner(CandidateRunner):
@@ -74,15 +68,5 @@ class MovingCalculator(Calculator):
 
 
 def setup(initial, calc, stack):
-    model = calc.models[0]
-    model.eval().requires_grad_(False)
-    layout, stress = SimpleNamespace(), {}
-    stack.enter_context(optimized_model(model, "both", initial.numbers))
-    stack.enter_context(install_exact_packed_radials(model, tangent=True))
-    stack.enter_context(explicit_cutoff(model, calc.r_max))
-    stack.enter_context(
-        install_grouped_first(model, initial.numbers, fold_linear=True, layout=layout)
-    )
-    stack.enter_context(install_second_interaction(model, layout=layout))
-    stack.enter_context(install_edge_virial(model, None, stress))
+    layout, stress = configure_kernels(initial, calc, stack, volume=None)
     return MovingCalculator(initial, calc, layout, stress)

@@ -1,5 +1,6 @@
 """Run complete MD steps and save the last state with its energy, forces and stress."""
 
+from contextlib import ExitStack
 import argparse
 from pathlib import Path
 import math
@@ -41,7 +42,7 @@ def main():
     parser.add_argument(
         "--xl-artifacts",
         type=Path,
-        help="compiled SM70 artifacts for fixed-cell MACE with XL",
+        help="compiled SM70 XL artifacts matching the compact MACE model",
     )
     parser.add_argument("--temperature-K", type=float, default=300.0)
     parser.add_argument("--pressure-GPa", type=float, default=0.0001)
@@ -50,10 +51,10 @@ def main():
         parser.error("steps and time step must be positive")
     if args.output.resolve() in (args.model.resolve(), args.structure.resolve()):
         parser.error("provide a separate output file")
-    if args.xl_artifacts and (args.ensemble != "nve" or args.framework != "mace"):
-        parser.error("XL requires MACE in fixed-cell NVE")
+    if args.xl_artifacts and args.framework != "mace":
+        parser.error("XL requires a MACE model")
     atoms = read(args.structure, index=args.frame)
-    if args.xl_artifacts:
+    if args.xl_artifacts and args.ensemble == "nve":
         from .xl_md import cli_backend, prepare
 
         with cli_backend():
@@ -75,8 +76,14 @@ def main():
             or not math.isfinite(args.pressure_GPa)
         ):
             parser.error("NPT requires positive temperature and finite pressure")
-        with variable_cell_calculator(args.framework, args.model, atoms) as calc:
-            atoms.calc = calc
+        with ExitStack() as stack:
+            if args.xl_artifacts:
+                from .xl_md import cell_calculator, cli_backend
+                stack.enter_context(cli_backend())
+                context = cell_calculator(atoms, args.model, args.xl_artifacts)
+            else:
+                context = variable_cell_calculator(args.framework, args.model, atoms)
+            atoms.calc = stack.enter_context(context)
             dynamics = MTKNPT(
                 atoms,
                 timestep=args.dt_fs * units.fs,

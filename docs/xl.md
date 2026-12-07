@@ -1,4 +1,55 @@
-# Run fixed-cell MACE with XL on a V100
+# Run MACE Small or Medium with shared XL splines on V100
+
+Build the native runtime once. Export each MACE-MP-0 checkpoint separately. ASE and LAMMPS share the R0/R1 modules for each export. Small uses the tuned scalar-source R1 kernel and Medium uses XL's generated scalar/vector-source R1 kernel. R0 compares the cubic coefficients bit for bit. R1 compares both knot values and distance derivatives. A layer keeps its dense rows when the tested rows differ.
+
+## Build the CUDA runtime
+
+From the project root, use a Linux Python 3.12 CUDA environment with a V100-compatible toolkit, compiler, CMake and BLAS. The reference run used CUDA 12.9.2, one MPI rank and one CPU thread.
+
+```bash
+python -m pip install -e '.[cuda12]' symmetrix-xl==0.2.0 symmetrix-xl-cuda12-sm70==0.2.0
+mkdir -p build-native
+xl="$PWD/build-native/xl"
+lammps="$PWD/build-native/lammps"
+runtime="$PWD/build-native/xl-rows-runtime"
+git clone --branch v0.2.0 --recurse-submodules https://github.com/bonan-group/symmetrix-xl.git "$xl"
+git clone --branch stable_30Sep2026_update1 --depth 1 https://github.com/lammps/lammps.git "$lammps"
+for patch in paper-speed flat-edge-geometry xl-inner-observables xl-spline-rows; do
+  git -C "$xl" apply "$PWD/lammps/patches/$patch.patch"
+done
+bash lammps/build.sh "$xl" "$lammps" build-native/sm70 sm70
+archive=$(find build-native/sm70/build -name liblammps.a -print -quit)
+python lammps/build_xl_rows.py --build "$(dirname "$archive")" --xl-source "$xl" \
+    --patched "$xl" --output "$runtime"
+export PYTHONPATH="$runtime:${PYTHONPATH:-}"
+export SYMMETRIX_JIT_CACHE="$(mktemp -d)"
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+```
+
+## Export and run
+
+Set `checkpoint` to the chosen weight file and `size` to `small` or `medium`. Include all elements in the intended simulation. The builder writes a new module directory and checks the model identity when loading it.
+
+```bash
+mkdir -p "models/$size"
+compact="$PWD/models/$size/compact.json"
+modules="$PWD/models/$size/modules"
+symmetrix_extract_mace --model "$checkpoint" --chemical-symbols Cu Au O H \
+    --num-spline-points 8192 --output "$compact"
+python lammps/prepare.py --model "$compact" --out "$modules" --arch 70 --spline-rows
+
+conservative-md --framework mace --model "$compact" --xl-artifacts "$modules" \
+    --structure initial.extxyz --ensemble npt --temperature-K 300 --pressure-GPa 0.0001 \
+    --dt-fs 0.5 --steps 5000 --output npt.extxyz
+python lammps/run.py --lmp "$runtime/lmp-rows" --model "$compact" --modules "$modules" \
+    --case au-water --route C --ensemble npt --warmup 5 --steps 5000
+```
+
+Select `--ensemble nve` for fixed-cell runs. ASE retains the prepared graph while its neighbor list remains valid. For full-cell NPT it rebuilds periodic geometry when the cell changes and retains the spline tables. The LAMMPS runner enables the inner neighbor list only in fixed-cell route C/D. For custom LAMMPS NPT inputs use `MLIP_LMP_FLAT_EDGE_REFRESH=0`, a triclinic box and `fix npt ... tri ...`. The supplied script verifies the selected modules and reports complete-step time.
+
+A line beginning with `XL_PACKED_ROWS` reports physical and logical row counts and the coefficient bytes saved. Set `MLIP_XL_SPLINE_ROWS=off` before launch to measure the same kernels with dense tables. To reuse a previously qualified Small build, add `--base-modules /path/to/xl-kernels` when preparing the new directory.
+
+## Reproduce the original Small fixed-cell paper configuration
 
 Use the MACE CUDA environment described in the README, a CUDA toolkit with SM70 support, and the MACE-MP-0 Small checkpoint. Run the following commands from the software checkout to prepare artifacts for the tested model and GPU. The export contains 8,192 radial spline knots. Set `checkpoint` to the original model file.
 

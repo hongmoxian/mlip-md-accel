@@ -1,0 +1,173 @@
+--- a/pair_symmetrix/pair_symmetrix_mace_kokkos.cpp
++++ b/pair_symmetrix/pair_symmetrix_mace_kokkos.cpp
+@@ -44,8 +44,17 @@
+ #include <type_traits>
+ #include <vector>
+ 
++#include <unordered_map>
+ using namespace LAMMPS_NS;
+ 
++// Keep state with its pair instance. A separate registry preserves the class
++// layout used by the already-built LAMMPS pair-style factory.
++template<class D>
++auto &inner_references() {
++  static std::unordered_map<const void *,Kokkos::View<double*[3],D>> refs;
++  return refs;
++}
++
+ /* ---------------------------------------------------------------------- */
+ 
+ template<class DeviceType, typename Precision>
+@@ -93,6 +102,7 @@
+ template<class DeviceType, typename Precision>
+ PairSymmetrixMACEKokkos<DeviceType, Precision>::~PairSymmetrixMACEKokkos()
+ {
++  inner_references<DeviceType>().erase(this);
+   if (mlip_flat_geometry && comm->me == 0 && mlip_flat_builds)
+     utils::logmesg(lmp, "MLIP flat-edge geometry total: {} builds, {} coordinate refreshes\n",
+                    static_cast<long long>(mlip_flat_builds), static_cast<long long>(mlip_flat_refreshes));
+@@ -1259,6 +1269,18 @@
+       Kokkos::realloc(mlip_flat_receiver_tags, num_nodes);
+   }
+   const bool use_flat = mlip_flat_geometry;
++  const double skin = 0.15;
++  const double inner_cut2 = (r_cut+skin)*(r_cut+skin);
++  const double half_box = 0.5*std::min({domain->xprd,domain->yprd,domain->zprd});
++  Kokkos::View<double*[3],DeviceType> ref;
++  if (use_flat) {
++    auto &storage=inner_references<DeviceType>()[this];
++    if (storage.extent(0) != static_cast<size_t>(num_nodes)) {
++      Kokkos::realloc(storage,num_nodes);
++      rebuild_topology=true;
++    }
++    ref=storage;
++  }
+   const auto flat_receiver_tags = mlip_flat_receiver_tags;
+   if (node_of_atom.size() < static_cast<std::size_t>(atom->nlocal))
+     Kokkos::realloc(node_of_atom, atom->nlocal);
+@@ -1281,6 +1303,28 @@
+       num_nodes,
+       KOKKOS_LAMBDA (const int ii, int& count) {
+         const int i = d_ilist(ii);
++        if (use_flat) {
++          double u[3], norm2=0, mag=r_cut+1;
++          for(int d=0; d<3; ++d) {
++            u[d]=x(i,d)-ref(ii,d);
++            norm2+=u[d]*u[d];
++            mag=fmax(mag,fabs(x(i,d)));
++          }
++          const double margin=64*2.220446049250313e-16*mag;
++          const double limit=skin-margin;
++          if (sqrt(norm2)+margin>=half_box || limit<=0) { ++count; return; }
++          if (4*norm2>=limit*limit) {
++            for (int jj=0; jj<num_nodes; ++jj) {
++              const int j=d_ilist(jj);
++              double delta2=0;
++              for(int d=0; d<3; ++d) {
++                const double q=u[d]-(x(j,d)-ref(jj,d));
++                delta2+=q*q;
++              }
++              if (delta2>=limit*limit) { ++count; return; }
++            }
++          }
++        }
+         if (node_types(ii) != mace_types(type(i)-1) ||
+             (use_flat && (node_indices(ii) != i || flat_receiver_tags(ii) != tag(i)))) count += 1;
+       }, changed_node_types);
+@@ -1306,7 +1350,10 @@
+         const int i = d_ilist(ii);
+         node_indices(ii) = i;
+         node_of_atom(i) = ii;
+-        if (use_flat) flat_receiver_tags(ii) = tag(i);
++        if (use_flat) {
++          flat_receiver_tags(ii) = tag(i);
++          for(int d=0; d<3; ++d) ref(ii,d)=x(i,d);
++        }
+         node_types(ii) = mace_types(type(i)-1);
+         const double x_i = x(i,0);
+         const double y_i = x(i,1);
+@@ -1319,7 +1366,7 @@
+             const double dy = x(j,1) - y_i;
+             const double dz = x(j,2) - z_i;
+             const double r_squared = dx*dx + dy*dy + dz*dz;
+-            if (stable_execution || r_squared < r_cut_squared) {
++            if (use_flat ? r_squared < inner_cut2 : (stable_execution || r_squared < r_cut_squared)) {
+               num_neigh_ii += 1;
+             }
+           }, num_neigh(ii));
+@@ -1388,7 +1435,7 @@
+         const double dy = x(j,1) - y_i;
+         const double dz = x(j,2) - z_i;
+         const double r_squared = dx*dx + dy*dy + dz*dz;
+-        if (stable_execution || r_squared < r_cut_squared) {
++        if (use_flat ? r_squared < inner_cut2 : (stable_execution || r_squared < r_cut_squared)) {
+           const double distance = std::sqrt(r_squared);
+           const double scale =
+             stable_execution && distance >= r_cut
+@@ -1415,10 +1462,15 @@
+     Kokkos::parallel_for("MLIP::cache_lammps_edge_indices", num_nodes,
+       KOKKOS_LAMBDA (const int row) {
+         const int i = d_ilist(row);
+-        const int start = first_neigh(row);
++        int slot = first_neigh(row);
+         for (int jj = 0; jj < d_numneigh(i); ++jj) {
+-          atoms_for_edge(start+jj,0) = i;
+-          atoms_for_edge(start+jj,1) = d_neighbors(i,jj) & NEIGHMASK;
++          const int j=d_neighbors(i,jj) & NEIGHMASK;
++          double d2=0;
++          for (int d=0;d<3;++d) {const double q=x(j,d)-x(i,d);d2+=q*q;}
++          if (d2<inner_cut2) {
++            atoms_for_edge(slot,0)=i;
++            atoms_for_edge(slot++,1)=j;
++          }
+         }
+       });
+     mlip_flat_nlocal = atom->nlocal;
+@@ -1426,6 +1478,7 @@
+     mlip_flat_neighbor_step = neighbor->lastcall;
+     mlip_flat_neighbor_rows = d_neighbors.data();
+     mlip_flat_receiver_list = d_ilist.data();
++    if(!mlip_flat_builds) utils::logmesg(lmp,"NATIVE54_XL inner buffer 0.15 A, {} directed edges\n",num_edges);
+     ++mlip_flat_builds;
+   }
+   if (stable_execution)
+@@ -1461,6 +1514,39 @@
+       num_nodes, node_types, num_neigh, neigh_indices, neigh_types, xyz, r);
+   }
+ 
++  // With the graph already on device, accumulate global E and six virials in
++  // the same receiver pass that scatters the directed forces to local atoms.
++  // Scalar diagnostics need only one host read.
++  if (mlip_flat_geometry && eflag_global && vflag_global && !eflag_atom && !vflag_atom) {
++    if (execution_pair_evaluation_count == 1)
++      utils::logmesg(lmp, "NATIVE54_XL packed force/virial route\n");
++    Kokkos::View<double*,DeviceType> ev7("native54:energy_virial",7);
++    auto energies=mace->node_energies;
++    auto directed=mace->node_forces;
++    Kokkos::parallel_for("native54:XL_forces_global_observables",
++      Kokkos::TeamPolicy<DeviceType>(num_nodes,Kokkos::AUTO),
++      KOKKOS_LAMBDA(const typename Kokkos::TeamPolicy<DeviceType>::member_type team){
++        int row=team.league_rank(), i=node_indices(row);
++        double a,b,c,xx,yy,zz,xy,xz,yz;
++        Kokkos::parallel_reduce(Kokkos::TeamThreadRange(team,num_neigh(row)),
++          [&](int q,double &ax,double &ay,double &az,double &sxx,double &syy,double &szz,double &sxy,double &sxz,double &syz){
++            int e=first_neigh(row)+q,j=node_indices(neigh_indices(e));
++            double fx=directed(3*e),fy=directed(3*e+1),fz=directed(3*e+2);
++            double x0=xyz(3*e),x1=xyz(3*e+1),x2=xyz(3*e+2);
++            ax+=fx;ay+=fy;az+=fz;sxx+=x0*fx;syy+=x1*fy;szz+=x2*fz;
++            sxy+=0.5*(x0*fy+x1*fx);sxz+=0.5*(x0*fz+x2*fx);syz+=0.5*(x1*fz+x2*fy);
++            Kokkos::atomic_add(&f(j,0),fx);Kokkos::atomic_add(&f(j,1),fy);Kokkos::atomic_add(&f(j,2),fz);
++          },a,b,c,xx,yy,zz,xy,xz,yz);
++        Kokkos::single(Kokkos::PerTeam(team),[&](){
++          Kokkos::atomic_add(&f(i,0),-a);Kokkos::atomic_add(&f(i,1),-b);Kokkos::atomic_add(&f(i,2),-c);
++          const double local[7]={energies(row),xx,yy,zz,xy,xz,yz};
++          for(int k=0;k<7;k++)Kokkos::atomic_add(&ev7(k),local[k]);
++        });
++      });
++    auto host=Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(),ev7);
++    eng_vdwl+=host(0);for(int k=0;k<6;k++)virial[k]+=host(k+1);
++    return;
++  }
+   if (eflag_global) {
+     auto node_energies = mace->node_energies;
+     double energy;

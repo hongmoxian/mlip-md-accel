@@ -3,10 +3,8 @@
 from contextlib import ExitStack, contextmanager
 from hashlib import sha256
 from pathlib import Path
-from types import SimpleNamespace
 
 import numpy as np
-from ase.stress import full_3x3_to_voigt_6_stress
 
 from ..dynamics import ArrayVerlet
 from .deepmd_eval import deep_eval
@@ -31,32 +29,9 @@ def official_calculator(framework, checkpoint):
 
 
 def _mace(atoms, calc, stack):
-    from ..candidate_replay import explicit_cutoff
-    from ..candidate_schedule import ScheduledRunner
-    from ..edge_virial import install_edge_virial
-    from ..exact_packed_radial import install_exact_packed_radials
-    from ..grouped_first import install_grouped_first
-    from ..grouped_second import install_second_interaction
-    from ..transforms import optimized_model
+    from ..fixed_mace.evaluate import make_evaluator
 
-    model = calc.models[0].eval().requires_grad_(False)
-    layout, stress = SimpleNamespace(), {}
-    stack.enter_context(optimized_model(model, "both", atoms.numbers))
-    stack.enter_context(install_exact_packed_radials(model, tangent=True))
-    stack.enter_context(explicit_cutoff(model, calc.r_max))
-    stack.enter_context(
-        install_grouped_first(model, atoms.numbers, fold_linear=True, layout=layout)
-    )
-    stack.enter_context(install_second_interaction(model, layout=layout))
-    stack.enter_context(install_edge_virial(model, atoms.get_volume(), stress))
-    runner = ScheduledRunner(atoms, calc, 0.15, layout, True, 1.0)
-
-    def evaluate(positions):
-        energy, forces = runner.evaluate(positions)
-        tensor = stress["tensor"].cpu().numpy().reshape(3, 3)
-        return energy.item(), forces.cpu().numpy(), full_3x3_to_voigt_6_stress(tensor)
-
-    return evaluate
+    return make_evaluator(atoms, calc, stack)
 
 
 def _sevennet(atoms, calc, stack, *, variable_cell=False):
@@ -95,7 +70,7 @@ def _checked_calculator(framework, checkpoint, atoms):
         raise ValueError(
             "requires an unconstrained, fully periodic structure with a full-rank cell"
         )
-    from .qualified_models import CHECKPOINTS
+    from .qualified_models import CHECKPOINTS, MACE_MEDIUM
 
     if framework not in CHECKPOINTS:
         raise ValueError("choose mace, sevennet or dpa4")
@@ -103,7 +78,10 @@ def _checked_calculator(framework, checkpoint, atoms):
         digest = sha256()
         for chunk in iter(lambda: file.read(1024 * 1024), b""):
             digest.update(chunk)
-    if digest.hexdigest() != CHECKPOINTS[framework]:
+    known = {CHECKPOINTS[framework]}
+    if framework == "mace":
+        known.add(MACE_MEDIUM)
+    if digest.hexdigest() not in known:
         raise ValueError(f"unqualified {framework} checkpoint")
     return official_calculator(framework, checkpoint)
 

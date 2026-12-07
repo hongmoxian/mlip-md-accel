@@ -75,7 +75,8 @@ class _Moments(torch.autograd.Function):
 
 
 class _FirstInteraction:
-    def __init__(self, model, atomic_numbers, fold_linear, layout):
+    def __init__(self, model, atomic_numbers, fold_linear, layout, moments=None):
+        self.moments = moments
         self.layout = layout
         from mace.modules.blocks import RealAgnosticResidualInteractionBlock
         from mace.modules.models import MACE, ScaleShiftMACE
@@ -92,7 +93,7 @@ class _FirstInteraction:
             or str(layer.conv_tp.irreps_in2) != "1x0e+1x1o+1x2e+1x3o"
             or str(layer.conv_tp.irreps_out) != "128x0e+128x1o+128x2e+128x3o"
         ):
-            raise ValueError("expected the native first scalar interaction of MACE-MP-0 Small")
+            raise ValueError("expected the native first scalar interaction of MACE-MP-0")
         instructions = layer.conv_tp.instructions
         if len(instructions) != 4 or any(
             (i.i_in1, i.i_in2, i.i_out, i.connection_mode, i.has_weight, i.path_shape)
@@ -180,7 +181,8 @@ class _FirstInteraction:
             offsets = torch.searchsorted(sorted_group, self.boundaries)
         else:
             group, offsets, order = self.layout.groups, self.layout.group_offsets, self.layout.order
-        moments = _Moments.apply(hidden, edge_attrs, group, offsets, order)
+        operator = self.moments or _Moments
+        moments = operator.apply(hidden, edge_attrs, group, offsets, order)
         message = torch.bmm(moments.view(16, self.n_atoms, self.n_species * 64), self.weight)
         if self.fold_linear:
             return message.permute(1, 2, 0).contiguous(), skip
@@ -193,9 +195,9 @@ class _FirstInteraction:
 
 
 @contextmanager
-def install_grouped_first(model, atomic_numbers, *, fold_linear=False, layout=None):
+def install_grouped_first(model, atomic_numbers, *, fold_linear=False, layout=None, moments=None):
     """Install the first-interaction replacement temporarily on one model instance."""
-    impl = _FirstInteraction(model, atomic_numbers, fold_linear, layout)
+    impl = _FirstInteraction(model, atomic_numbers, fold_linear, layout, moments)
     with patch.object(impl.layer, "forward", impl):
         yield {
             "operator": "grouped_species_first_interaction",

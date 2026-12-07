@@ -1,6 +1,17 @@
 # mlip-md-accel
 
-GPU message kernels and MD drivers for pretrained MACE-MP-0 Small, SevenNet-0 and DPA4-Mini-OMat24. The input is a fully periodic ASE structure with positions, cell and momenta. The command writes the last structure with momenta, energy (eV), forces (eV/Å) and ASE-ordered stress (eV/Å³).
+GPU message kernels and MD drivers for pretrained MACE-MP-0 Small and Medium, SevenNet-0 and DPA4-Mini-OMat24. The input is a fully periodic ASE structure with positions, cell and momenta. The command writes the last structure with momenta, energy (eV), forces (eV/Å) and ASE-ordered stress (eV/Å³).
+
+## Choose a MACE runtime
+
+Both runtimes support MACE-MP-0 Small and Medium on a single V100 in FP64, for fixed-cell NVE and fully flexible NPT. ASE and LAMMPS use the same model weights.
+
+| Runtime | Model input | ASE | LAMMPS |
+|---|---|---|---|
+| Independent 5+4 | Original `.model` checkpoint | `conservative-md --framework mace` | [`pair_style ase54`](lammps/native_mace_gpu/ase54/README.md) |
+| 5+4 with Symmetrix-XL and exact spline-row sharing | Compact JSON and CUDA modules generated for that checkpoint | Add `--xl-artifacts` | [`pair_style symmetrix/mace/kk`](docs/xl.md) |
+
+The independent runtime evaluates radial networks and their distance derivatives directly. The XL runtime reads spline coefficients and stores identical species rows once. Both interfaces use the same compiled XL modules for a given checkpoint. See the [separate V100 timing and peak-memory tables](paper/benchmarks/mace-md-v100/README.md).
 
 ## Reproduce the paper
 
@@ -41,13 +52,13 @@ conservative-md --framework sevennet --model "$checkpoint" --structure initial.e
 
 Select `mace` or `dpa4` with its own checkpoint to use the same commands. NVE uses the array-based velocity Verlet driver. Fully flexible NPT uses ASE MTK with damping times of 50 fs for the thermostat and 500 fs for the barostat. SevenNet groups the first projection and its transpose, shares later tensor-product derivatives and evaluates five radial networks and their slopes together. DPA4 uses edge-wise forward projections, a receiver-wise transpose, shared SO(2) derivatives and joint radial evaluation. For the MACE and SevenNet moving-cell evaluators the neighbor list can be reused while it covers the current cutoff. DeepPot updates its list for each geometry.
 
-## MACE with Symmetrix-XL
-
-[Prepare the XL export and compiled kernels](docs/xl.md) for MACE-MP-0 Small on SM70. With the export in `compact.json` and kernels in `xl-kernels/`, run the combined fixed-cell implementation with:
+For MACE, select either checkpoint with `--model`. Small uses scalar second-layer messages and Medium uses scalar and vector messages. The moving-cell calculator selects the same kernels as fixed-cell NVE and divides the configurational virial by the current volume.
 
 ```bash
-conservative-md --framework mace --ensemble nve --model compact.json --xl-artifacts xl-kernels \
-  --structure initial.extxyz --steps 8 --output xl.extxyz
+conservative-md --framework mace --model "$checkpoint" --structure initial.extxyz \
+  --ensemble npt --temperature-K 300 --pressure-GPa 0.0001 --dt-fs 0.5 --steps 5000 --output npt.extxyz
 ```
+
+Use `--ensemble nve` for a fixed cell. To use XL, follow the [build and export instructions](docs/xl.md), pass the compact JSON to `--model`, and add the matching `--xl-artifacts` directory.
 
 The array driver and numerical checks support single-frame, fully periodic, unconstrained simulations with the published checkpoints. ASE stress components are ordered xx, yy, zz, yz, xz, xy and are positive in tension. Run `python -m pytest tests` in an installed model environment.

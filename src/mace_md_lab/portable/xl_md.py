@@ -1,10 +1,11 @@
-"""Fixed-cell MACE dynamics with the three adapted Symmetrix-XL kernels."""
+"""ASE dynamics using compact MACE models and matching Symmetrix-XL kernels."""
 
 from contextlib import contextmanager
 import gc
 from hashlib import sha256
 from importlib import import_module
 from types import SimpleNamespace
+from pathlib import Path
 import os
 import re
 
@@ -16,6 +17,10 @@ from ..dynamics import ArrayVerlet
 def setup_engine(args, spec, digest, species):
     from symmetrix import Symmetrix
 
+    packed = (Path(args.product_dir) / "spline-rows.json").is_file()
+    if packed:
+        from ..xl_rows import calculator_class, install
+        Symmetrix = calculator_class()
     calc = Symmetrix(
         str(args.symmetrix_json),
         dtype="float64",
@@ -37,6 +42,8 @@ def setup_engine(args, spec, digest, species):
         raise ValueError(
             "generated reference module and compact checkpoint hashes differ"
         )
+    if packed:
+        modules["spline_rows"] = install(calc, args.symmetrix_json, args.product_dir)
     for specifier in spec.get("install", []):
         name = specifier["module"]
         if not re.fullmatch(r"mace_md_lab\.xl_[A-Za-z_0-9]+", name) or name in modules:
@@ -87,7 +94,7 @@ def cli_backend():
             native._finalize_kokkos()
 
 
-def prepare(atoms, compact, artifacts, dt_fs):
+def evaluator(atoms, compact, artifacts):
     species = sorted(set(map(int, atoms.numbers)))
     args = SimpleNamespace(
         symmetrix_json=compact,
@@ -108,7 +115,38 @@ def prepare(atoms, compact, artifacts, dt_fs):
             },
         ]
     }
+    if (Path(artifacts) / "spline-rows.json").is_file():
+        spec["install"] = []
     engine, _ = setup_engine(
         args, spec, sha256(compact.read_bytes()).hexdigest(), species
     )
-    return ArrayVerlet(atoms, PreparedXL(atoms, engine, args.skin).evaluate, dt_fs)
+    return engine, args.skin
+
+
+def prepare(atoms, compact, artifacts, dt_fs):
+    engine, skin = evaluator(atoms, compact, artifacts)
+    return ArrayVerlet(atoms, PreparedXL(atoms, engine, skin).evaluate, dt_fs)
+
+
+@contextmanager
+def cell_calculator(atoms, compact, artifacts):
+    from ase.calculators.calculator import Calculator, all_changes
+    import numpy as np
+
+    engine, skin = evaluator(atoms, compact, artifacts)
+    numbers = atoms.numbers.copy()
+
+    class XLCalculator(Calculator):
+        implemented_properties = ["energy", "forces", "stress"]
+        prepared = None
+
+        def calculate(self, atoms=None, properties=("forces",), system_changes=all_changes):
+            super().calculate(atoms, properties, system_changes)
+            if not np.array_equal(self.atoms.numbers, numbers):
+                raise ValueError("XL MD requires a fixed atomic composition")
+            if self.prepared is None or "cell" in system_changes or "pbc" in system_changes:
+                self.prepared = PreparedXL(self.atoms, engine, skin)
+            energy, forces, stress = self.prepared.evaluate(self.atoms.positions)
+            self.results = dict(energy=energy, forces=forces, stress=stress)
+
+    yield XLCalculator()

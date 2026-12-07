@@ -219,11 +219,14 @@ class ResidentMACE:
         action = (~candidate_valid).to(torch.int32) * 2 + (~edge_valid).to(torch.int32)
         return min(2, int(action))
 
+    def _neighbor_search(self, **kwargs):
+        return get_neighborhood(**kwargs)
+
     def _rebuild(self, positions):
         host_positions = positions.detach().cpu().numpy()
         if not np.isfinite(host_positions).all():
             raise ValueError("positions must remain finite")
-        edge_index, shifts, unit_shifts, _ = get_neighborhood(
+        edge_index, shifts, unit_shifts, _ = self._neighbor_search(
             positions=host_positions,
             cutoff=self.cutoff + self.skin,
             pbc=self._pbc,

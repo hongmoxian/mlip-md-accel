@@ -1,0 +1,165 @@
+--- a/libsymmetrix/source/mace_kokkos_factorized_lifecycle.cpp
++++ b/libsymmetrix/source/mace_kokkos_factorized_lifecycle.cpp
+@@ -1,3 +1,6 @@
++#include <cstring>
++#include <cstdlib>
++#include <cstdio>
+ #include <algorithm>
+ #include <bit>
+ #include <chrono>
+@@ -4442,10 +4445,22 @@
+     const double x0 = compact_radial_model->spline_min();
+     const int spline_nodes = compact_radial_model->num_spline_points();
+     const int R0_functions = (l_max+1)*num_channels;
+-    auto new_R0_coefficients = Kokkos::View<Precision****,Kokkos::LayoutRight>(
+-        "R0 compact coefficients", active_count*active_count,
+-        spline_nodes-1, 4, R0_functions);
+-    auto h_R0_coefficients = Kokkos::create_mirror_view(new_R0_coefficients);
++    // The matching direct readers decode the physical extent in their spline packet.
++    const auto row_reader = [](const std::string& path, const char* name) {
++        if (!path.ends_with(name)) return false;
++        std::ifstream stream(path, std::ios::binary);
++        std::string elf((std::istreambuf_iterator<char>(stream)), {});
++        return elf.find("mlip_xl_spline_rows_v1") != std::string::npos;
++    };
++    const char* mode = std::getenv("MLIP_XL_SPLINE_ROWS");
++    const bool packed = (!mode || std::string_view(mode) != "off")
++        && streamed_edges_mode() == "direct"
++        && row_reader(r0_device_module_path(), "/pack-r0.cubin")
++        && row_reader(jit_cuda_plugin_path(), "/pack-r1.cubin");
++    using DeviceRows = Kokkos::View<Precision****,Kokkos::LayoutRight>;
++    auto h_R0_coefficients = Kokkos::View<Precision****, Kokkos::LayoutRight, Kokkos::HostSpace>(
++        Kokkos::view_alloc("R0 host check", Kokkos::WithoutInitializing),
++        active_count*active_count, spline_nodes-1, 4, R0_functions);
+     for (int active_i=0; active_i<active_count; ++active_i) {
+         for (int active_j=0; active_j<active_count; ++active_j) {
+             const int ordered_pair = active_i*active_count+active_j;
+@@ -4502,7 +4517,22 @@
+             }
+         }
+     }
+-    Kokkos::deep_copy(new_R0_coefficients, h_R0_coefficients);
++    int r0_rows = active_count*active_count;
++    const size_t row_values = static_cast<size_t>(spline_nodes-1)*4*R0_functions;
++    if (packed) {
++        r0_rows = active_count;
++        for (int i=active_count; i<active_count*active_count; ++i)
++            if (std::memcmp(h_R0_coefficients.data()+row_values*i,
++                            h_R0_coefficients.data()+row_values*(i%active_count),
++                            row_values*sizeof(Precision)) != 0)
++                { r0_rows = active_count*active_count; break; }
++    }
++    auto new_R0_coefficients = DeviceRows(
++        Kokkos::view_alloc("R0 compact coefficients", Kokkos::WithoutInitializing),
++        r0_rows, spline_nodes-1, 4, R0_functions);
++    auto kept = Kokkos::subview(h_R0_coefficients, std::make_pair(0,r0_rows),
++                                Kokkos::ALL, Kokkos::ALL, Kokkos::ALL);
++    Kokkos::deep_copy(new_R0_coefficients, kept);
+ 
+     auto R1_values = std::vector<std::vector<std::vector<double>>>();
+     auto R1_derivatives = std::vector<std::vector<std::vector<double>>>();
+@@ -4533,6 +4563,30 @@
+             A1_values.push_back(std::move(tables.A1.values));
+             A1_derivatives.push_back(std::move(tables.A1.derivatives));
+         }
++    }
++    if (packed && !single_layer_readout) {
++        // Bitwise equality of both inputs implies the same four generated coefficients.
++        const auto equal = [](const auto& left, const auto& right) {
++            if (left.size()!=right.size()) return false;
++            for (size_t k=0; k<left.size(); ++k)
++                if (left[k].size()!=right[k].size() ||
++                    std::memcmp(left[k].data(), right[k].data(), left[k].size()*sizeof(double)))
++                    return false;
++            return true;
++        };
++        bool identical = true;
++        for (size_t row=1; row<R1_values.size(); ++row)
++            if (!equal(R1_values.front(), R1_values[row]) ||
++                !equal(R1_derivatives.front(), R1_derivatives[row]))
++                { identical = false; break; }
++        if (identical) {
++            R1_values.resize(1);
++            R1_derivatives.resize(1);
++        }
++        const size_t bytes = (active_count*active_count-r0_rows)*row_values*sizeof(Precision)
++            + (pair_count-R1_values.size())*size_t(spline_nodes-1)*4*R1_values[0].size()*sizeof(Precision);
++        std::fprintf(stderr,"XL_PACKED_ROWS r0=%d/%d r1=%zu/%d saved_bytes=%zu\n",
++                     r0_rows,active_count*active_count,R1_values.size(),pair_count,bytes);
+     }
+     auto new_radial_1 = RadialFunctionSetKokkos<Precision>();
+     if (!single_layer_readout)
+--- a/libsymmetrix/source/mace_kokkos_factorized_execution.cpp
++++ b/libsymmetrix/source/mace_kokkos_factorized_execution.cpp
+@@ -1,7 +1,6 @@
+ #include <algorithm>
+ #include <chrono>
+ #include <cmath>
+-#include <cstdlib>
+ #include <exception>
+ #include <fstream>
+ #include <limits>
+@@ -613,8 +612,8 @@
+                     : static_cast<std::size_t>(num_feature_nodes)
+                         +std::size_t(1);
+                 require_execution_device_packet(
+-                    radial.edge_types == static_cast<std::uint32_t>(
+-                        expected_edge_types)
++                    (radial.edge_types == static_cast<std::uint32_t>(
++                        expected_edge_types) || (radial.edge_types == 1 && jit_cuda_plugin_path().ends_with("pack-r1.cubin")))
+                         && radial.functions == static_cast<std::uint32_t>(
+                             expected_functions)
+                         && radial.intervals > 0 && radial.h > 0.0
+@@ -735,8 +734,8 @@
+             }
+ 
+             require_execution_device_packet(
+-                radial.edge_types == static_cast<std::uint32_t>(
+-                    expected_edge_types),
++                (radial.edge_types == static_cast<std::uint32_t>(
++                    expected_edge_types) || (radial.edge_types == 1 && jit_cuda_plugin_path().ends_with("pack-r1.cubin"))),
+                 "radial edge-type extent does not match active types");
+             require_execution_device_packet(
+                 radial.functions == static_cast<std::uint32_t>(
+--- a/libsymmetrix/source/mace_kokkos_h1_phi1.cpp
++++ b/libsymmetrix/source/mace_kokkos_h1_phi1.cpp
+@@ -1,7 +1,6 @@
+ #include <algorithm>
+ #include <chrono>
+ #include <cmath>
+-#include <cstdlib>
+ #include <exception>
+ #include <fstream>
+ #include <limits>
+@@ -1517,8 +1516,8 @@
+ 
+                 if (channel_tiled_phi1) {
+                     require_execution_device_packet(
+-                        radial.edge_types == static_cast<std::uint32_t>(
+-                            expected_edge_types)
++                        (radial.edge_types == static_cast<std::uint32_t>(
++                            expected_edge_types) || (radial.edge_types == 1 && jit_cuda_plugin_path().ends_with("pack-r1.cubin")))
+                             && radial.functions == static_cast<std::uint32_t>(
+                                 expected_functions)
+                             && radial.intervals > 0 && radial.h > 0.0
+@@ -1594,8 +1593,8 @@
+                 }
+ 
+                 require_execution_device_packet(
+-                    radial.edge_types == static_cast<std::uint32_t>(
+-                        expected_edge_types),
++                    (radial.edge_types == static_cast<std::uint32_t>(
++                        expected_edge_types) || (radial.edge_types == 1 && jit_cuda_plugin_path().ends_with("pack-r1.cubin"))),
+                     "radial edge-type extent does not match active types");
+                 require_execution_device_packet(
+                     radial.functions == static_cast<std::uint32_t>(
+--- a/symmetrix/source/cpp/mace_kokkos.cpp
++++ b/symmetrix/source/cpp/mace_kokkos.cpp
+@@ -272,6 +272,7 @@
+     py::class_<MACEKokkos<Precision>>(m, class_name)
+         .def(py::init(&load_mace_kokkos<Precision>),
+             py::arg("filename"), py::arg("head") = "")
++        .def_property_readonly("mlip_spline_rows_abi", [](const MACEKokkos<Precision>&) { return 1; })
+         .def("set_streamed_edges", &MACEKokkos<Precision>::set_streamed_edges)
+         .def("_begin_factorized_distributed_evaluation_for_testing",
+             [] (MACEKokkos<Precision>& self) {

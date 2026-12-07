@@ -1,4 +1,4 @@
-"""Time a complete native LAMMPS NVE window on one GPU."""
+"""Time a complete native LAMMPS MD window on one GPU."""
 import argparse
 import hashlib
 import json
@@ -24,12 +24,17 @@ CASES = {
 
 def modules_for(directory, model, route, cu):
     modified = route in "BC"
-    modules = {"R0": "r0-tilegrad" if modified else "r0-upstream",
-               "R1": "r1-edgewarp8" if modified else "r1-upstream", "M1": "m1-upstream"}
+    modules = {"M1": "m1-upstream"}
     if cu:
         modules["M0"] = "m0-upstream"
-    model_hash = hashlib.sha256(model.read_bytes()).hexdigest()
     paths = {}
+    if modified and (directory / "spline-rows.json").is_file():
+        from mace_md_lab.xl_rows import artifacts
+        paths.update({key.upper(): path for key, path in artifacts(model, directory).items()})
+    else:
+        modules["R0"] = "r0-tilegrad" if modified else "r0-upstream"
+        modules["R1"] = "r1-edgewarp8" if modified else "r1-upstream"
+    model_hash = hashlib.sha256(model.read_bytes()).hexdigest()
     for stage, name in modules.items():
         path = directory / (name + ".cubin")
         meta = json.loads(path.with_suffix(".json").read_text())
@@ -40,8 +45,17 @@ def modules_for(directory, model, route, cu):
     return paths
 
 
-def input_text(case, model, paths):
-    data, symbols, _, warmup, steps = CASES[case]
+def input_text(case, model, paths, *, ensemble="nve", warmup=None, steps=None):
+    data, symbols, _, default_warmup, default_steps = CASES[case]
+    warmup = default_warmup if warmup is None else warmup
+    steps = default_steps if steps is None else steps
+    box_command = ""
+    integrator = "nve/kk"
+    if ensemble == "npt":
+        # LAMMPS requires a triclinic box for shear degrees of freedom.
+        if "xy xz yz" not in data.read_text():
+            box_command = "change_box all triclinic\n"
+        integrator = "npt temp 300 300 0.05 tri 1 1 0.5 tchain 3 pchain 3 mtk yes"
     options = [f'jit_device_artifact "{paths["R1"]}" jit_device_blocks_per_compute_unit 8',
                f'jit_r0_device_artifact "{paths["R0"]}" jit_r0_device_blocks_per_compute_unit 4 jit_r0_device_schedule receiver-edge16',
                f'paper_speed_m1 "{paths["M1"]}"']
@@ -53,12 +67,12 @@ atom_modify map array
 boundary p p p
 newton on
 read_data "{data}"
-pair_style symmetrix/mace/kk no_domain_decomposition streamed_edges direct profile speed {' '.join(options)}
+{box_command}pair_style symmetrix/mace/kk no_domain_decomposition streamed_edges direct profile speed {' '.join(options)}
 pair_coeff * * "{model}" {symbols}
 neighbor 1.0 bin
 neigh_modify every 1 delay 0 check yes
 timestep 0.0005
-fix integrate all nve/kk
+fix integrate all {integrator}
 compute cfg all pressure NULL pair
 thermo_style custom step atoms pe c_cfg[1] c_cfg[2] c_cfg[3] c_cfg[4] c_cfg[5] c_cfg[6]
 thermo_modify norm no format float %.17g
@@ -71,14 +85,15 @@ clear
 """
 
 
-def measure(lmp, model, directory, case, route):
-    _, _, atoms, _, steps = CASES[case]
-    flat = route in "CD"
+def measure(lmp, model, directory, case, route, *, ensemble="nve", warmup=None, steps=None):
+    _, _, atoms, _, default_steps = CASES[case]
+    steps = default_steps if steps is None else steps
+    flat = ensemble == "nve" and route in "CD"
     paths = modules_for(directory, model, route, case == "cu")
     env = dict(os.environ, OMP_NUM_THREADS="1", MLIP_LMP_FLAT_EDGE_REFRESH=str(int(flat)))
     with tempfile.TemporaryDirectory() as work:
         script = Path(work) / "in.md"
-        script.write_text(input_text(case, model, paths))
+        script.write_text(input_text(case, model, paths, ensemble=ensemble, warmup=warmup, steps=steps))
         result = subprocess.run([lmp, "-k", "on", "g", "1", "-sf", "kk", "-pk", "kokkos",
                                  "neigh", "half", "newton", "on", "-in", str(script),
                                  "-log", "none"], cwd=work, env=env, text=True,
@@ -86,6 +101,9 @@ def measure(lmp, model, directory, case, route):
     log = result.stdout
     if result.returncode:
         raise RuntimeError(log[-4000:])
+    if (directory / "spline-rows.json").is_file() and route in "BC" and os.environ.get("MLIP_XL_SPLINE_ROWS") != "off":
+        if "XL_PACKED_ROWS " not in log:
+            raise ValueError("LAMMPS did not report the row-aware native core")
     plan = re.search(r"^MLIP_PAPER_SPEED (.+)$", log, re.M)
     flags = dict(item.split("=", 1) for item in plan[1].split()) if plan else {}
     expected = dict(plan="mh0-direct-speed", R0="generated", R0loader="device_module",
@@ -113,7 +131,12 @@ def main():
     p.add_argument("--modules", type=Path, required=True)
     p.add_argument("--case", choices=CASES, default="cu")
     p.add_argument("--route", choices=("A", "B", "C", "matched"), default="C")
+    p.add_argument("--ensemble", choices=("nve", "npt"), default="nve")
+    p.add_argument("--warmup", type=int, help="number of untimed warmup steps")
+    p.add_argument("--steps", type=int, help="number of measured MD steps")
     args = p.parse_args()
+    if (args.warmup is not None and args.warmup < 1) or (args.steps is not None and args.steps < 1):
+        p.error("--warmup and --steps must be positive")
     orders = [args.route]
     if args.route == "matched":
         orders = (["ABCD", "BCDA", "CDAB", "DABC", "DCBA", "ADCB", "BADC", "CBAD"]
@@ -121,8 +144,9 @@ def main():
                   ["ABC", "CBA", "BCA", "ACB", "CAB", "BAC", "ABC", "CBA"])
     for window, order in enumerate(orders, start=1):
         for route in order:
-            timing = measure(args.lmp.resolve(), args.model.resolve(), args.modules.resolve(), args.case, route)
-            print(json.dumps(dict(case=args.case, window=window, route=route, **timing)), flush=True)
+            timing = measure(args.lmp.resolve(), args.model.resolve(), args.modules.resolve(), args.case, route,
+                             ensemble=args.ensemble, warmup=args.warmup, steps=args.steps)
+            print(json.dumps(dict(case=args.case, ensemble=args.ensemble, window=window, route=route, **timing)), flush=True)
 
 
 if __name__ == "__main__":
