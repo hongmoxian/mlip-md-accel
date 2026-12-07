@@ -10,7 +10,7 @@ import os
 import re
 
 from ..xl_product import install_xl_product, install_xl_r0
-from ..xl_fixed_step import PreparedXL
+from ..xl_fixed_step import MovingCellXL, PreparedXL
 from ..dynamics import ArrayVerlet
 
 
@@ -138,15 +138,14 @@ def cell_calculator(atoms, compact, artifacts):
 
     class XLCalculator(Calculator):
         implemented_properties = ["energy", "forces", "stress"]
-        prepared = None
 
         def calculate(self, atoms=None, properties=("forces",), system_changes=all_changes):
             super().calculate(atoms, properties, system_changes)
             if not np.array_equal(self.atoms.numbers, numbers):
                 raise ValueError("XL MD requires a fixed atomic composition")
-            if self.prepared is None or "cell" in system_changes or "pbc" in system_changes:
-                self.prepared = PreparedXL(self.atoms, engine, skin)
-            energy, forces, stress = self.prepared.evaluate(self.atoms.positions)
+            energy, forces, stress = self.prepared.evaluate_atoms(self.atoms)
             self.results = dict(energy=energy, forces=forces, stress=stress)
 
-    yield XLCalculator()
+    calculator = XLCalculator()
+    calculator.prepared = MovingCellXL(atoms, engine, skin)
+    yield calculator

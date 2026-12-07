@@ -45,7 +45,9 @@ python lammps/run.py --lmp "$runtime/lmp-rows" --model "$compact" --modules "$mo
     --case au-water --route C --ensemble npt --warmup 5 --steps 5000
 ```
 
-Select `--ensemble nve` for fixed-cell runs. ASE retains the prepared graph while its neighbor list remains valid. For full-cell NPT it rebuilds periodic geometry when the cell changes and retains the spline tables. The LAMMPS runner enables the inner neighbor list only in fixed-cell route C/D. For custom LAMMPS NPT inputs use `MLIP_LMP_FLAT_EDGE_REFRESH=0`, a triclinic box and `fix npt ... tri ...`. The supplied script verifies the selected modules and reports complete-step time.
+Select `--ensemble nve` for fixed-cell runs. Under fully flexible NPT, ASE checks atomic displacement and lattice deformation against the last neighbor search. While the buffered list covers the cutoff, ASE sends the new cell and its inverse to XL. XL updates the periodic edge vectors, and ASE normalizes the virial with the current volume. A failed coverage check starts a new neighbor search. Both Small and Medium use this path with the same installed XL 0.2.0 runtime.
+
+The [paired V100 timings and validation](../paper/benchmarks/mace-md-v100/README.md#ase-graph-reuse-in-fully-flexible-npt) cover both systems. The LAMMPS runner enables the inner neighbor list only in fixed-cell route C/D. For custom LAMMPS NPT inputs use `MLIP_LMP_FLAT_EDGE_REFRESH=0`, a triclinic box and `fix npt ... tri ...`. The supplied script verifies the selected modules and reports complete-step time.
 
 A line beginning with `XL_PACKED_ROWS` reports physical and logical row counts and the coefficient bytes saved. Set `MLIP_XL_SPLINE_ROWS=off` before launch to measure the same kernels with dense tables. To reuse a previously qualified Small build, add `--base-modules /path/to/xl-kernels` when preparing the new directory.
 

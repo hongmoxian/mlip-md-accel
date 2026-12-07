@@ -21,24 +21,37 @@ The independent 5+4 runtime reads the original checkpoint. ASE and the LAMMPS `a
 
 ## With XL and spline-row sharing
 
-Both interfaces use the same checkpoint-specific compact export, 8,192 spline knots, generated CUDA modules and shared radial rows. Each entry is one window after five warmup steps. The interfaces ran in separate GPU allocations. The Small windows complete the earlier Medium measurements.
+Both interfaces use the same checkpoint-specific compact export, 8,192 spline knots, generated CUDA modules and shared radial rows. Each entry is one window after five warmup steps. The interfaces ran in separate GPU allocations. The ASE NPT times use the moving-cell reuse implementation.
 
 | Model | System | Ensemble | ASE (ms/step) | LAMMPS (ms/step) | LAMMPS / ASE throughput |
 |---|---|---|---:|---:|---:|
 | Small | Cu (108) | NVE | 2.222 | 2.824 | 0.787× |
-| Small | Cu (108) | NPT | 11.402 | 2.769 | 4.118× |
+| Small | Cu (108) | NPT | 4.485 | 2.769 | 1.620× |
 | Small | Au/water (192) | NVE | 2.452 | 2.929 | 0.837× |
-| Small | Au/water (192) | NPT | 8.393 | 3.038 | 2.762× |
+| Small | Au/water (192) | NPT | 4.098 | 3.038 | 1.349× |
 | Medium | Cu (108) | NVE | 4.283 | 3.770 | 1.136× |
-| Medium | Cu (108) | NPT | 13.325 | 4.101 | 3.249× |
+| Medium | Cu (108) | NPT | 5.356 | 4.101 | 1.306× |
 | Medium | Au/water (192) | NVE | 4.539 | 4.885 | 0.929× |
-| Medium | Au/water (192) | NPT | 10.840 | 5.264 | 2.059× |
+| Medium | Au/water (192) | NPT | 6.845 | 5.264 | 1.300× |
 
-[Individual timing windows](timings-xl.csv). Under full-cell NPT, the ASE XL driver rebuilds its periodic graph when the cell changes. The independent ASE moving-cell geometry update and the LAMMPS pair follow different update paths. The comparison includes their respective integrators and geometry updates. Small fixed-cell NVE was faster in ASE on both inputs with XL.
+[Individual timing windows](timings-xl.csv). The interface comparison includes each integrator and its geometry updates.
+
+### ASE graph reuse in fully flexible NPT
+
+Each row compares two ASE runs from the same starting coordinates and velocities on the same V100, with the same XL runtime, modules and shared spline rows. The only implementation change is the moving-cell geometry update. Both runs used five warmup steps followed by one continuous 5,000-step window. The old implementation rebuilt the graph 5,000 times in each timed window. With reuse, Cu retained the list built during warmup for the entire window.
+
+| Model | System | Rebuild on cell change (ms/step) | Reuse (ms/step) | ASE speedup | Rebuilds with reuse |
+|---|---|---:|---:|---:|---:|
+| Small | Cu (108) | 11.629 | 4.485 | 2.59× | 0 |
+| Small | Au/water (192) | 8.439 | 4.098 | 2.06× | 257 |
+| Medium | Cu (108) | 12.829 | 5.356 | 2.40× | 0 |
+| Medium | Au/water (192) | 10.763 | 6.845 | 1.57× | 260 |
+
+[Paired timings, build counts and volumes](ase-xl-npt-reuse.csv). Coverage includes changes in atomic positions and the full cell matrix relative to the last neighbor search. Across the four 5,000-step end frames, the largest component errors relative to a fresh XL graph at the same geometry were 2.40 × 10⁻¹³ eV/Å for forces and 1.36 × 10⁻¹⁶ eV/Å³ for stress. The regression test compares energy, atomic forces and all six stress components with a freshly constructed XL graph on identical frames during shear, dilation, periodic wrapping and cumulative contraction. [Regression test](../../../tests/test_xl_moving_cell.py) · [Full-precision end-frame checks against fresh XL and MACE](ase-xl-npt-validation.csv)
 
 ### Peak GPU memory from spline-row sharing
 
-Each entry shows the per-process peak with dense rows followed by the peak with shared rows, in MiB. Each pair used the same compiled modules and start state. NVML sampled the process approximately every 10 ms from startup to exit in separate 16-step runs.
+Each entry shows the per-process peak with dense rows followed by the peak with shared rows, in MiB. Each pair used the same compiled modules and start state. The four ASE NPT pairs were remeasured with graph reuse. NVML sampled the process approximately every 10 ms from startup to exit in separate 16-step runs.
 
 | Model | System | ASE NVE | ASE NPT | LAMMPS NVE | LAMMPS NPT | Saved (MiB) |
 |---|---|---:|---:|---:|---:|---:|
@@ -47,7 +60,7 @@ Each entry shows the per-process peak with dense rows followed by the peak with 
 | Medium | Cu | 1,306 → 1,306 | 1,306 → 1,306 | 1,308 → 1,308 | 1,308 → 1,308 | 0 |
 | Medium | Au/water | 3,848 → 1,480 | 3,848 → 1,480 | 3,848 → 1,480 | 3,852 → 1,484 | 2,368 |
 
-For Au/water, the two radial layers stored 3 of 9 and 1 of 6 logical rows. Cu already had one physical row in each layer. Across all 16 matched on/off final frames, maximum absolute differences were 2.27 × 10⁻¹³ eV in total energy, 1.63 × 10⁻¹² eV/Å in force and 1.98 × 10⁻¹⁵ eV/Å³ in configurational stress. The separate comparison of eight packed ASE frames against original MACE includes the XL spline approximation. [Dense and shared-row checks](xl-spline-checks.csv) · [XL versus original MACE](xl-vs-mace.csv)
+For Au/water, the two radial layers stored 3 of 9 and 1 of 6 logical rows. Cu already had one physical row in each layer. Across all 16 matched on/off final frames, maximum absolute differences were 3.41 × 10⁻¹³ eV in total energy, 1.10 × 10⁻¹² eV/Å in force and 4.74 × 10⁻¹⁵ eV/Å³ in configurational stress. The separate comparison of eight packed ASE frames against original MACE includes the XL spline approximation. [Dense and shared-row checks](xl-spline-checks.csv) · [XL versus original MACE](xl-vs-mace.csv)
 
 ## Run conditions and numerical verification
 
