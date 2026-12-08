@@ -12,7 +12,11 @@ def main():
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--arch", choices=(70, 120), type=int, required=True)
     parser.add_argument("--with-m0", action="store_true", help="include the upstream Cu benchmark M0")
-    parser.add_argument("--spline-rows", action="store_true", help="build the shared Small/Medium spline readers")
+    parser.add_argument(
+        "--spline-rows", action=argparse.BooleanOptionalAction, default=True,
+        help="build Small/Medium readers with automatic spline-row sharing (default); "
+             "use --no-spline-rows for the original Small benchmark modules",
+    )
     parser.add_argument("--base-modules", type=Path, help="reuse qualified Small CUDA sources with --spline-rows")
     args = parser.parse_args()
     if version("symmetrix-xl") != "0.2.0":
@@ -22,7 +26,9 @@ def main():
         build(args.model, args.out, args.arch, args.base_modules)
         return
     if args.base_modules:
-        parser.error("--base-modules requires --spline-rows")
+        parser.error("--base-modules cannot be used with --no-spline-rows")
+    if (args.out / "spline-rows.json").exists():
+        parser.error("choose a separate output directory for --no-spline-rows; this one contains shared-row modules")
     for stage in (["r0", "m1", "m0"] if args.with_m0 else ["r0", "m1"]):
         xl_product.build(args.model, args.out, stage, arch=args.arch, upstream_only=True)
     xl_r0_algorithm.build(args.model, args.out, "tilegrad", arch=args.arch)

@@ -11,7 +11,7 @@ Both runtimes support MACE-MP-0 Small and Medium on a single V100 in FP64, for f
 | Independent 5+4 | Original `.model` checkpoint | `conservative-md --framework mace` | [`pair_style ase54`](lammps/native_mace_gpu/ase54/README.md) |
 | 5+4 with Symmetrix-XL and exact spline-row sharing | Compact JSON and CUDA modules generated for that checkpoint | Add `--xl-artifacts` | [`pair_style symmetrix/mace/kk`](docs/xl.md) |
 
-The independent runtime evaluates radial networks and their distance derivatives directly. The XL runtime reads spline coefficients and stores identical species rows once. Both interfaces use the same compiled XL modules for a given checkpoint. See the [separate V100 timing and peak-memory tables](paper/benchmarks/mace-md-v100/README.md).
+The independent runtime evaluates radial networks and their distance derivatives directly. XL modules use exact spline-row sharing by default. Set `MLIP_XL_SPLINE_ROWS=off` for a dense-table run with the same modules. Both interfaces use the same compiled XL modules for a given checkpoint. See the [MP-0 timing and memory tables](paper/benchmarks/mace-md-v100/README.md) and the [LAMMPS tests of OFF23 Medium and OMAT-0 Medium](paper/benchmarks/mace-medium-transfer/README.md) for fixed-cell NVE and fully flexible NPT.
 
 ## Reproduce the paper
 

@@ -38,7 +38,7 @@ Install the Python package and the XL 0.2.0 exporter in the MACE environment. Se
 python -m pip install -e '.[mace]' 'symmetrix-xl==0.2.0'
 symmetrix_extract_mace --model "$checkpoint" --chemical-symbols Cu Au O H \
   --num-spline-points 8192 --output build-native/compact.json
-python lammps/prepare.py --model build-native/compact.json --out build-native/modules70 --arch 70 --with-m0
+python lammps/prepare.py --model build-native/compact.json --out build-native/modules70 --arch 70 --no-spline-rows --with-m0
 python lammps/run.py --lmp build-native/sm70/install/bin/lmp --model build-native/compact.json \
   --modules build-native/modules70 --case cu --route C
 ```

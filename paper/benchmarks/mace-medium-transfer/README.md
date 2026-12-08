@@ -6,12 +6,12 @@ Both LAMMPS routes use the original OFF23 Medium and OMAT-0 Medium checkpoint we
 
 Times are milliseconds per complete step on one Tesla V100-SXM2-16GB with one MPI rank, FP64, a 0.5 fs timestep and pair energy and all six configurational stress components requested every step. For each model and ensemble, the three routes ran in the same GPU allocation. Each process warmed up for 128 steps and then timed three consecutive 256-step windows. The table gives medians and ratios of medians. Both inputs start with a tilt and a 300 K velocity initialization using seed 80931. Fully flexible NPT uses `fix npt temp 300 300 0.1 tri 1 1 1.0` in metal units.
 
-| Model and input | Ensemble | Official ML-IAP | 5+4 | 5+4 + XL | Official / (5+4 + XL) |
-|---|---|---:|---:|---:|---:|
-| OFF23 Medium, water, 24 atoms | NVE | 22.409 | 2.180 | 1.928 | 11.62× |
-| OFF23 Medium, water, 24 atoms | NPT | 23.121 | 2.169 | 2.161 | 10.70× |
-| OMAT-0 Medium, SrTiO3, 40 atoms | NVE | 24.713 | 3.529 | 2.574 | 9.60× |
-| OMAT-0 Medium, SrTiO3, 40 atoms | NPT | 24.634 | 3.544 | 2.568 | 9.59× |
+| Model and input | Ensemble | Official ML-IAP | 5+4 | 5+4 + XL | Official / 5+4 | Official / (5+4 + XL) |
+|---|---|---:|---:|---:|---:|---:|
+| OFF23 Medium, water, 24 atoms | NVE | 22.409 | 2.180 | 1.928 | 10.28× | 11.62× |
+| OFF23 Medium, water, 24 atoms | NPT | 23.121 | 2.169 | 2.161 | 10.66× | 10.70× |
+| OMAT-0 Medium, SrTiO3, 40 atoms | NVE | 24.713 | 3.529 | 2.574 | 7.00× | 9.60× |
+| OMAT-0 Medium, SrTiO3, 40 atoms | NPT | 24.634 | 3.544 | 2.568 | 6.95× | 9.59× |
 
 OFF23 fully flexible NPT had overlapping timings. The three native windows took 2.169, 2.157 and 7.004 ms/step, and the three XL windows took 3.794, 2.143 and 2.161 ms/step. These data resolve a large gain over the official baseline but do not resolve an incremental XL speedup under OFF23 NPT.
 

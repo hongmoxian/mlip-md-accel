@@ -30,7 +30,7 @@ export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 
 ## Export and run
 
-Set `checkpoint` to the chosen weight file and `size` to `small` or `medium`. Include all elements in the intended simulation. The builder writes a new module directory and checks the model identity when loading it.
+Set `checkpoint` to the chosen weight file and `size` to `small` or `medium`. Include all elements in the intended simulation. By default, the builder prepares modules that support spline-row sharing. The explicit `--spline-rows` flag selects the same build. Supply a new module directory for each export and GPU architecture.
 
 ```bash
 mkdir -p "models/$size"
@@ -38,7 +38,7 @@ compact="$PWD/models/$size/compact.json"
 modules="$PWD/models/$size/modules"
 symmetrix_extract_mace --model "$checkpoint" --chemical-symbols Cu Au O H \
     --num-spline-points 8192 --output "$compact"
-python lammps/prepare.py --model "$compact" --out "$modules" --arch 70 --spline-rows
+python lammps/prepare.py --model "$compact" --out "$modules" --arch 70
 
 conservative-md --framework mace --model "$compact" --xl-artifacts "$modules" \
     --structure initial.extxyz --ensemble npt --temperature-K 300 --pressure-GPa 0.0001 \
@@ -51,7 +51,7 @@ Select `--ensemble nve` for fixed-cell runs. Under fully flexible NPT, ASE check
 
 The [paired V100 timings and validation](../paper/benchmarks/mace-md-v100/README.md#ase-graph-reuse-in-fully-flexible-npt) cover both systems. For LAMMPS NPT, add `--reuse-changing-cell` to route C/D after building the triclinic geometry patch. For a custom input use `MLIP_LMP_FLAT_EDGE_REFRESH=1`, a triclinic box and `fix npt ... tri ...`. The pair style caches the full LAMMPS outer list in tilted or deforming cells and refreshes edge vectors from current ghost coordinates. A stationary orthogonal box retains the shorter inner list. Older builds use `MLIP_LMP_FLAT_EDGE_REFRESH=0` for NPT. The supplied script verifies the selected modules and reports complete-step time.
 
-A line beginning with `XL_PACKED_ROWS` reports physical and logical row counts and the coefficient bytes saved. Set `MLIP_XL_SPLINE_ROWS=off` before launch to measure the same kernels with dense tables. To reuse a previously qualified Small build, add `--base-modules /path/to/xl-kernels` when preparing the new directory.
+A line beginning with `XL_PACKED_ROWS` reports physical and logical row counts and the coefficient bytes saved. The runtime checks for exact row sharing at initialization by default. Set `MLIP_XL_SPLINE_ROWS=off` for one MD run to measure the same modules with dense tables. Older builds without shared-row support can use the [original Small example](../lammps/README.md) with `--no-spline-rows` at preparation. To reuse a previously qualified Small build, add `--base-modules /path/to/xl-kernels` when preparing the new directory.
 
 ## Collect energy and configurational pressure every LAMMPS step
 
