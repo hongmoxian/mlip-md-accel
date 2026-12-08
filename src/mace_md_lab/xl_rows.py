@@ -23,13 +23,23 @@ def replace_once(source, old, new):
     return source.replace(old, new)
 
 
-def _build(compact, directory, arch, base_modules):
+def _build(compact, directory, arch, base_modules, medium_edgewarp8):
     from symmetrix.mace_jit_codegen import render_jit_r1_cuda_module
 
     compact, directory = Path(compact), Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     marker = directory / "spline-rows.json"
     contracts = json.loads(compact.read_text())["execution_contracts"]
+    c = contracts["R1"]
+    standard_r1 = render_jit_r1_cuda_module(c, arch, precision="float64")
+    r1 = standard_r1
+    schedule = "xl-generated"
+    if medium_edgewarp8:
+        from .xl_r1_medium import vector_edgewarp8_source
+        if base_modules:
+            raise ValueError("Medium edgewarp8 builds its own modules; --base-modules supplies Small modules")
+        r1 = vector_edgewarp8_source(standard_r1, c, arch)
+        schedule = "vector-edgewarp8"
     if base_modules:
         for stem in ("m0-upstream", "m1-upstream", "r0-upstream", "r0-tilegrad", "r1-edgewarp8"):
             base = Path(base_modules) / stem
@@ -51,10 +61,8 @@ def _build(compact, directory, arch, base_modules):
     r0, matches = re.subn(formula, r"(args.radial.edge_types == args.active_type_count ? 0 : \1*args.active_type_count)+\2", r0)
     if matches != 2:
         raise ValueError("Unknown R0 forward or reverse pair addressing")
-    c = contracts["R1"]
     scalar = (c["structure_fingerprint"] == xl_r1_algorithm.CONTRACT and
               c["fingerprint"] == xl_r1_algorithm.SCALAR_PROGRAM)
-    standard_r1 = render_jit_r1_cuda_module(c, arch, precision="float64")
     reference = directory / "r1-upstream.cu"
     reference.write_text(standard_r1)
     ref_binary = reference.with_suffix(".cubin")
@@ -63,11 +71,10 @@ def _build(compact, directory, arch, base_modules):
         cubin_sha256=digest(ref_binary), source_sha256=digest(reference), structure=c["structure_fingerprint"],
         variant="upstream"), indent=2) + "\n")
     if scalar:
+        schedule = "edgewarp8"
         if not base_modules:
             xl_r1_algorithm.build(compact, directory, "edgewarp8", arch=arch)
         r1 = (directory / "r1-edgewarp8.cu").read_text()
-    else:
-        r1 = standard_r1
     r1 = replace_once(r1, "static_cast<std::size_t>(edge_type) * radial.intervals",
                       "static_cast<std::size_t>(radial.edge_types == 1 ? 0 : edge_type) * radial.intervals")
     binaries = {}
@@ -79,7 +86,7 @@ def _build(compact, directory, arch, base_modules):
         subprocess.run(["nvcc", "-O3", "-std=c++17", f"-arch=sm_{arch}", "-cubin", cu, "-o", binary], check=True)
         binaries[stage] = digest(binary)
     manifest = dict(schema=1, compact_sha256=digest(compact), arch=f"sm_{arch}", dtype="float64",
-                    r1_schedule="edgewarp8" if scalar else "xl-generated", binaries=binaries)
+                    r1_schedule=schedule, binaries=binaries)
     marker.write_text(json.dumps(manifest, indent=2) + "\n")
 
 
@@ -134,14 +141,14 @@ def install(calc, compact, directory):
     return paths
 
 
-def build(compact, directory, arch=70, base_modules=None):
+def build(compact, directory, arch=70, base_modules=None, *, medium_edgewarp8=False):
     directory = Path(directory).resolve()
     directory.parent.mkdir(parents=True, exist_ok=True)
     if directory.exists():
         raise FileExistsError(f"Supply a new output directory: {directory}")
     with TemporaryDirectory(dir=directory.parent) as temp:
         stage = Path(temp) / "modules"
-        _build(compact, stage, arch, base_modules)
+        _build(compact, stage, arch, base_modules, medium_edgewarp8)
         stage.rename(directory)
 
 
@@ -151,5 +158,6 @@ if __name__ == "__main__":
     p.add_argument("directory", type=Path)
     p.add_argument("--arch", type=int, default=70)
     p.add_argument("--base-modules", type=Path)
+    p.add_argument("--medium-edgewarp8", action="store_true", help="use the V100 vector R1 reverse kernel")
     args = p.parse_args()
-    build(args.compact, args.directory, args.arch, args.base_modules)
+    build(args.compact, args.directory, args.arch, args.base_modules, medium_edgewarp8=args.medium_edgewarp8)

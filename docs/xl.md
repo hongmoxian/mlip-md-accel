@@ -53,6 +53,45 @@ The [paired V100 timings and validation](../paper/benchmarks/mace-md-v100/README
 
 A line beginning with `XL_PACKED_ROWS` reports physical and logical row counts and the coefficient bytes saved. The runtime checks for exact row sharing at initialization by default. Set `MLIP_XL_SPLINE_ROWS=off` for one MD run to measure the same modules with dense tables. Older builds without shared-row support can use the [original Small example](../lammps/README.md) with `--no-spline-rows` at preparation. To reuse a previously qualified Small build, add `--base-modules /path/to/xl-kernels` when preparing the new directory.
 
+## Optional Medium vector R1 schedule on V100
+
+For an OFF23 Medium H/O or OMAT-0 Medium Sr/Ti/O compact export, prepare a
+second module directory to try the FP64 edgewarp8 reverse kernel on sm_70.
+
+```bash
+python lammps/prepare.py --model "$compact" --out models/medium/edgewarp8-sm70 \
+    --arch 70 --medium-edgewarp8
+```
+
+Pass this directory as `--modules` to the LAMMPS runner. Its
+`spline-rows.json` records `r1_schedule` as `vector-edgewarp8`.
+Omit the flag in a separate build to compare against the default XL-generated
+Medium reverse kernel. The option checks the vector coupling program and layout
+of the export. It works with the shared and dense spline readers.
+
+In the fused R1 backward pass, a block stages the source atom's 128 scalar and
+384 vector components once. Eight warps process that atom's incident edges,
+with one warp per edge at a time. The generator keeps XL's per-path tensor
+contractions, and the warps reduce their source-feature gradients before writing
+them back.
+
+The table reports FP64 NVE milliseconds per complete step on one node with
+V100-SXM2 16 GB GPUs. These measurements used a separate fixed-cell MPI
+domain-decomposition driver, one rank per GPU, a 0.5 fs timestep, a 1.0 Å
+neighbor skin, and pair energy and all six configurational pressure components
+at every step. Both columns used identical spline sharing, sampling, R0, M1 and
+MPI settings. Each process warmed up for 16 steps and timed three 64-step
+windows. The times are the median of the two independent process medians.
+
+| System and checkpoint | GPUs | XL-generated R1 | Vector edgewarp8 R1 |
+|---|---:|---:|---:|
+| Water, 5,184 atoms, OFF23 Medium | 4 | 18.70 | 17.77 |
+| Water, 5,184 atoms, OFF23 Medium | 8 | 14.80 | 14.03 |
+| SrTiO₃, 5,000 atoms, OMAT-0 Medium | 4 | 25.13 | 23.67 |
+| SrTiO₃, 5,000 atoms, OMAT-0 Medium | 8 | 18.94 | 18.07 |
+
+[Individual timing windows](../paper/benchmarks/mace-medium-transfer/vector-edgewarp8-v100.csv)
+
 ## Collect energy and configurational pressure every LAMMPS step
 
 Rebuild `lmp-rows` with the `build_xl_rows.py` command above to install `fix xl/pair/observables`. Existing compact exports and CUDA modules can be reused. With shared-row modules, `lammps/run.py` detects the fix in the executable and reports `"sampler": "pair"` in its output. An older executable uses the standard sampler. Set `--sampler standard` or `--sampler pair` to select the implementation for a comparison.

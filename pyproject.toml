@@ -32,3 +32,6 @@ mace-md-profile = "mace_md_lab.profile:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+mace_md_lab = ["edgewarp8_medium.cu.in"]
