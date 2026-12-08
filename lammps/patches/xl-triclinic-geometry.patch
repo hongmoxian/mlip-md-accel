@@ -1,0 +1,94 @@
+--- a/pair_symmetrix/pair_symmetrix_mace_kokkos.cpp
++++ b/pair_symmetrix/pair_symmetrix_mace_kokkos.cpp
+@@ -1246,14 +1246,14 @@
+   if (mlip_flat_geometry &&
+-      (!stable_execution || domain->dimension != 3 || domain->triclinic ||
++      (!stable_execution || domain->dimension != 3 ||
+        !domain->xperiodic || !domain->yperiodic || !domain->zperiodic ||
+        execution_space != Device || !std::is_same_v<Precision, double>))
+-    error->all(FLERR, "MLIP flat-edge geometry requires 3D orthogonal fully periodic device FP64 direct evaluation");
+-  if (mlip_flat_geometry) {
+-    const std::array<double,3> lengths = {domain->xprd, domain->yprd, domain->zprd};
+-    if (mlip_flat_builds && mlip_flat_box_lengths != lengths)
+-      error->all(FLERR, "MLIP flat-edge geometry control requires a fixed cell");
+-    mlip_flat_box_lengths = lengths;
+-  }
++    error->all(FLERR, "MLIP flat-edge geometry requires 3D fully periodic device FP64 direct evaluation");
++  // A deforming or tilted cell uses every candidate of the LAMMPS outer
++  // list. Ghost positions supply the current periodic image on each step.
++  const bool use_inner = mlip_flat_geometry && !domain->triclinic && !domain->box_change;
++  const std::array<double,3> inner_box = use_inner
++    ? std::array<double,3>{domain->xprd, domain->yprd, domain->zprd}
++    : std::array<double,3>{};
+   // node_indices, node_types, and num_neigh
+   const int num_nodes = k_list->inum;
+   bool rebuild_topology = !stable_execution || execution_graph_generation == 0
+@@ -1262,7 +1262,7 @@
+   if (node_types.size() < num_nodes) Kokkos::realloc(node_types, num_nodes);
+   if (num_neigh.size() < num_nodes) Kokkos::realloc(num_neigh, num_nodes);
+   if (mlip_flat_geometry) {
+-    rebuild_topology = rebuild_topology || mlip_flat_nlocal != atom->nlocal ||
++    rebuild_topology = rebuild_topology || mlip_flat_box_lengths != inner_box || mlip_flat_nlocal != atom->nlocal ||
+       mlip_flat_nghost != atom->nghost || mlip_flat_neighbor_step != neighbor->lastcall ||
+       mlip_flat_neighbor_rows != d_neighbors.data() || mlip_flat_receiver_list != d_ilist.data();
+     if (mlip_flat_receiver_tags.extent(0) < static_cast<std::size_t>(num_nodes))
+@@ -1273,7 +1273,7 @@
+   const double inner_cut2 = (r_cut+skin)*(r_cut+skin);
+   const double half_box = 0.5*std::min({domain->xprd,domain->yprd,domain->zprd});
+   Kokkos::View<double*[3],DeviceType> ref;
+-  if (use_flat) {
++  if (use_inner) {
+     auto &storage=inner_references<DeviceType>()[this];
+     if (storage.extent(0) != static_cast<size_t>(num_nodes)) {
+       Kokkos::realloc(storage,num_nodes);
+@@ -1303,7 +1303,7 @@
+       num_nodes,
+       KOKKOS_LAMBDA (const int ii, int& count) {
+         const int i = d_ilist(ii);
+-        if (use_flat) {
++        if (use_inner) {
+           double u[3], norm2=0, mag=r_cut+1;
+           for(int d=0; d<3; ++d) {
+             u[d]=x(i,d)-ref(ii,d);
+@@ -1352,7 +1352,7 @@
+         node_of_atom(i) = ii;
+         if (use_flat) {
+           flat_receiver_tags(ii) = tag(i);
+-          for(int d=0; d<3; ++d) ref(ii,d)=x(i,d);
++          if (use_inner) for(int d=0; d<3; ++d) ref(ii,d)=x(i,d);
+         }
+         node_types(ii) = mace_types(type(i)-1);
+         const double x_i = x(i,0);
+@@ -1366,7 +1366,7 @@
+             const double dy = x(j,1) - y_i;
+             const double dz = x(j,2) - z_i;
+             const double r_squared = dx*dx + dy*dy + dz*dz;
+-            if (use_flat ? r_squared < inner_cut2 : (stable_execution || r_squared < r_cut_squared)) {
++            if (use_inner ? r_squared < inner_cut2 : (stable_execution || r_squared < r_cut_squared)) {
+               num_neigh_ii += 1;
+             }
+           }, num_neigh(ii));
+@@ -1435,7 +1435,7 @@
+         const double dy = x(j,1) - y_i;
+         const double dz = x(j,2) - z_i;
+         const double r_squared = dx*dx + dy*dy + dz*dz;
+-        if (use_flat ? r_squared < inner_cut2 : (stable_execution || r_squared < r_cut_squared)) {
++        if (use_inner ? r_squared < inner_cut2 : (stable_execution || r_squared < r_cut_squared)) {
+           const double distance = std::sqrt(r_squared);
+           const double scale =
+             stable_execution && distance >= r_cut
+@@ -1467,12 +1467,13 @@
+           const int j=d_neighbors(i,jj) & NEIGHMASK;
+           double d2=0;
+           for (int d=0;d<3;++d) {const double q=x(j,d)-x(i,d);d2+=q*q;}
+-          if (d2<inner_cut2) {
++          if (!use_inner || d2<inner_cut2) {
+             atoms_for_edge(slot,0)=i;
+             atoms_for_edge(slot++,1)=j;
+           }
+         }
+       });
++    mlip_flat_box_lengths = inner_box;
+     mlip_flat_nlocal = atom->nlocal;
+     mlip_flat_nghost = atom->nghost;
+     mlip_flat_neighbor_step = neighbor->lastcall;

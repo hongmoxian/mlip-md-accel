@@ -16,8 +16,16 @@ from .runtime import ResidentMACE, evaluate_prepared
 
 
 @contextmanager
-def explicit_cutoff(model, cutoff):
-    if hasattr(model, "pair_repulsion") or hasattr(model, "joint_embedding"):
+def explicit_cutoff(model, cutoff, atomic_numbers=None):
+    if getattr(model, "pair_repulsion", False):
+        from mace.modules.radial import ZBLBasis
+        repulsion = model.pair_repulsion_fn
+        if type(repulsion) is not ZBLBasis or atomic_numbers is None:
+            raise ValueError("candidate replay requires a bounded, verified repulsion cutoff")
+        radii = repulsion.covalent_radii[torch.as_tensor(atomic_numbers, device=repulsion.covalent_radii.device)]
+        if 2 * float(radii.max()) > cutoff:
+            raise ValueError("ZBL range exceeds the candidate replay physical cutoff")
+    if hasattr(model, "joint_embedding"):
         raise ValueError("candidate replay requires the qualified short-range MP-0 Small checkpoint")
 
     def mask(_module, inputs, output):

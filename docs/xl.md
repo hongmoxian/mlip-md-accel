@@ -2,6 +2,8 @@
 
 Build the native runtime once. Export each MACE-MP-0 checkpoint separately. ASE and LAMMPS share the R0/R1 modules for each export. Small uses the tuned scalar-source R1 kernel and Medium uses XL's generated scalar/vector-source R1 kernel. R0 compares the cubic coefficients bit for bit. R1 compares both knot values and distance derivatives. A layer keeps its dense rows when the tested rows differ.
 
+OFF23 Medium (H/O) and OMAT-0 Medium (Sr/Ti/O) use the same build and export sequence. Use the matching checkpoint and element list for each job. The [V100 transfer benchmarks](../paper/benchmarks/mace-medium-transfer/README.md) report which spline rows could be shared.
+
 ## Build the CUDA runtime
 
 From the project root, use a Linux Python 3.12 CUDA environment with a V100-compatible toolkit, compiler, CMake and BLAS. The reference run used CUDA 12.9.2, one MPI rank and one CPU thread.
@@ -14,7 +16,7 @@ lammps="$PWD/build-native/lammps"
 runtime="$PWD/build-native/xl-rows-runtime"
 git clone --branch v0.2.0 --recurse-submodules https://github.com/bonan-group/symmetrix-xl.git "$xl"
 git clone --branch stable_30Sep2026_update1 --depth 1 https://github.com/lammps/lammps.git "$lammps"
-for patch in paper-speed flat-edge-geometry xl-inner-observables xl-spline-rows; do
+for patch in paper-speed flat-edge-geometry xl-inner-observables xl-triclinic-geometry xl-spline-rows; do
   git -C "$xl" apply "$PWD/lammps/patches/$patch.patch"
 done
 bash lammps/build.sh "$xl" "$lammps" build-native/sm70 sm70
@@ -47,7 +49,7 @@ python lammps/run.py --lmp "$runtime/lmp-rows" --model "$compact" --modules "$mo
 
 Select `--ensemble nve` for fixed-cell runs. Under fully flexible NPT, ASE checks atomic displacement and lattice deformation against the last neighbor search. While the buffered list covers the cutoff, ASE sends the new cell and its inverse to XL. XL updates the periodic edge vectors, and ASE normalizes the virial with the current volume. A failed coverage check starts a new neighbor search. Both Small and Medium use this path with the same installed XL 0.2.0 runtime.
 
-The [paired V100 timings and validation](../paper/benchmarks/mace-md-v100/README.md#ase-graph-reuse-in-fully-flexible-npt) cover both systems. The LAMMPS runner enables the inner neighbor list only in fixed-cell route C/D. For custom LAMMPS NPT inputs use `MLIP_LMP_FLAT_EDGE_REFRESH=0`, a triclinic box and `fix npt ... tri ...`. The supplied script verifies the selected modules and reports complete-step time.
+The [paired V100 timings and validation](../paper/benchmarks/mace-md-v100/README.md#ase-graph-reuse-in-fully-flexible-npt) cover both systems. For LAMMPS NPT, add `--reuse-changing-cell` to route C/D after building the triclinic geometry patch. For a custom input use `MLIP_LMP_FLAT_EDGE_REFRESH=1`, a triclinic box and `fix npt ... tri ...`. The pair style caches the full LAMMPS outer list in tilted or deforming cells and refreshes edge vectors from current ghost coordinates. A stationary orthogonal box retains the shorter inner list. Older builds use `MLIP_LMP_FLAT_EDGE_REFRESH=0` for NPT. The supplied script verifies the selected modules and reports complete-step time.
 
 A line beginning with `XL_PACKED_ROWS` reports physical and logical row counts and the coefficient bytes saved. Set `MLIP_XL_SPLINE_ROWS=off` before launch to measure the same kernels with dense tables. To reuse a previously qualified Small build, add `--base-modules /path/to/xl-kernels` when preparing the new directory.
 
