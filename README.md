@@ -1,17 +1,47 @@
 # mlip-md-accel
 
-GPU message kernels and MD drivers for pretrained MACE-MP-0 Small and Medium, SevenNet-0 and DPA4-Mini-OMat24. The input is a fully periodic ASE structure with positions, cell and momenta. The command writes the last structure with momenta, energy (eV), forces (eV/Å) and ASE-ordered stress (eV/Å³).
+GPU message kernels and neighbor-list reuse for molecular dynamics with pretrained interatomic potentials. Run MACE through LAMMPS or ASE to calculate energy, atomic forces and all six configurational stress components. The ASE driver also supports SevenNet-0 and DPA4-Mini-OMat24.
 
 ## Choose a MACE runtime
 
-Both runtimes support MACE-MP-0 Small and Medium on a single V100 in FP64, for fixed-cell NVE and fully flexible NPT. ASE and LAMMPS use the same model weights.
-
-| Runtime | Model input | ASE | LAMMPS |
+| Runtime | Model input | LAMMPS | ASE |
 |---|---|---|---|
-| Independent 5+4 | Original `.model` checkpoint | `conservative-md --framework mace` | [`pair_style ase54`](lammps/native_mace_gpu/ase54/README.md) |
-| 5+4 with Symmetrix-XL and exact spline-row sharing | Compact JSON and CUDA modules generated for that checkpoint | Add `--xl-artifacts` | [`pair_style symmetrix/mace/kk`](docs/xl.md) |
+| 5+4 | Original MACE `.model` checkpoint | [`pair_style ase54`](lammps/native_mace_gpu/ase54/README.md) | `conservative-md --framework mace --model "$checkpoint"` |
+| 5+4 + Symmetrix-XL 0.2.0 | Compact JSON and CUDA modules prepared for the checkpoint and target GPU | [`pair_style symmetrix/mace/kk`](docs/xl.md) | `conservative-md --framework mace --model "$compact" --xl-artifacts "$modules"` |
 
-The independent runtime evaluates radial networks and their distance derivatives directly. XL modules use exact spline-row sharing by default. Set `MLIP_XL_SPLINE_ROWS=off` for a dense-table run with the same modules. Both interfaces use the same compiled XL modules for a given checkpoint. See the [MP-0 timing and memory tables](paper/benchmarks/mace-md-v100/README.md) and the [LAMMPS tests of OFF23 Medium and OMAT-0 Medium](paper/benchmarks/mace-medium-transfer/README.md) for fixed-cell NVE and fully flexible NPT.
+The 5+4 runtime selects kernels from the checkpoint's interaction layers and feature layout. MACE-MP-0 Small uses scalar second-layer messages. MACE-MP-0 Medium, MACE-OFF23 Medium and MACE-OMAT-0 Medium share the vector-message implementation. The radial calculation follows each checkpoint, including the eight Bessel functions in OFF23 and the element-pair distance transform in OMAT. OMAT also retains its density normalization and short-range repulsion.
+
+## Run the OFF23 water example in LAMMPS
+
+From the repository root, use the [V100 XL build guide](docs/xl.md#build-the-cuda-runtime) to build `lmp-rows` once. Set `checkpoint` to the downloaded [MACE-OFF23 Medium weights](https://github.com/ACEsuit/mace-off/tree/main/mace_off23). Prepare the H/O export and its GPU modules once, then run the supplied 24-atom water cell.
+
+```bash
+compact="$PWD/off23-water.json"
+modules="$PWD/off23-water-sm70"
+symmetrix_extract_mace --model "$checkpoint" --chemical-symbols H O \
+    --num-spline-points 8192 --output "$compact"
+python lammps/prepare.py --model "$compact" --out "$modules" --arch 70
+python lammps/run.py --lmp build-native/xl-rows-runtime/lmp-rows \
+    --model "$compact" --modules "$modules" --case water24 \
+    --ensemble nve --sampler pair --warmup 16 --steps 64
+```
+
+The last command prints a JSON record with milliseconds per complete MD step and the neighbor-list rebuild count. For fully flexible NPT, replace `--ensemble nve` with `--ensemble npt --reuse-changing-cell`.
+
+**Spline-row sharing is enabled by default.** During initialization, XL checks the tables and stores a shared row when the required entries match exactly. To run the same modules with dense tables, prefix the MD command with `MLIP_XL_SPLINE_ROWS=off`. The explicit build flag `--spline-rows` remains valid. The [original Small benchmark](lammps/README.md) uses `--no-spline-rows` to build its legacy modules.
+
+## Measured performance
+
+The OFF23 and OMAT benchmarks use one V100, one MPI rank and FP64. Each speedup divides the official MACE ML-IAP + LAMMPS median step time by the optimized LAMMPS median. Peak GPU memory compares the same XL modules with sharing disabled and enabled.
+
+| Model and input | 5+4 speedup (NVE / NPT) | 5+4 + XL speedup (NVE / NPT) | XL peak memory, dense → default (MiB) |
+|---|---:|---:|---:|
+| MACE-OFF23 Medium · 24-atom water | 10.28× / 10.66× | 11.62× / 10.70× | 2,172 → 1,532 |
+| MACE-OMAT-0 Medium · 40-atom SrTiO₃ | 7.00× / 6.95× | 9.60× / 9.59× | 3,828 → 3,828 |
+
+OFF23 water shared one second-layer row across three element pairs. OMAT retained all six second-layer rows for Sr/Ti/O. The OFF23 NPT timing windows overlapped for the two optimized runtimes. [Timings, memory, accuracy and raw windows](paper/benchmarks/mace-medium-transfer/README.md)
+
+MACE-MP-0 Small and Medium were tested with both ASE and LAMMPS on Cu and Au/water in fixed-cell NVE and fully flexible NPT. The larger LAMMPS NVE benchmark compares official ML-IAP, 5+4, upstream XL and 5+4 + XL on 5,184-atom water and 5,000-atom SrTiO₃. [V100 interface comparison](paper/benchmarks/mace-md-v100/README.md) · [V100 and RTX 5090 large-system timings, memory and OOM results](paper/benchmarks/mace-md-scaling/README.md)
 
 ## Reproduce the paper
 
@@ -27,7 +57,7 @@ Table 1 uses only the Python standard library. For diffusion analysis and figure
 
 ## Native LAMMPS
 
-[Build the native pair style and run the Cu example](lammps/README.md). [Compare the V100 and RTX 5090 measurements](paper/benchmarks/lammps/README.md) or recalculate the speedups with `python paper/benchmarks/lammps/summarize.py`.
+[Reproduce the original Small LAMMPS build and Cu example](lammps/README.md). [Compare the V100 and RTX 5090 measurements](paper/benchmarks/lammps/README.md) or recalculate the speedups with `python paper/benchmarks/lammps/summarize.py`.
 
 ## Install and run
 
@@ -39,7 +69,7 @@ Use a Linux CUDA environment and the [upstream checkpoint](docs/checkpoints.md) 
 | SevenNet | `python -m pip install -e '.[sevennet]'` |
 | DPA4 | `python -m pip install -e '.[dpa4]'` |
 
-Set `checkpoint` to the downloaded model path. Run the example generator once, then use the same starting structure for fixed-cell NVE or fully flexible NPT.
+Set `checkpoint` to the downloaded model path. The ASE driver reads a fully periodic structure with positions, cell and momenta. It writes the final structure with momenta, energy (eV), forces (eV/Å) and stress (eV/Å³). Generate a starting structure once and use it for either ensemble.
 
 ```bash
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
@@ -52,7 +82,7 @@ conservative-md --framework sevennet --model "$checkpoint" --structure initial.e
 
 Select `mace` or `dpa4` with its own checkpoint to use the same commands. NVE uses the array-based velocity Verlet driver. Fully flexible NPT uses ASE MTK with damping times of 50 fs for the thermostat and 500 fs for the barostat. SevenNet groups the first projection and its transpose, shares later tensor-product derivatives and evaluates five radial networks and their slopes together. DPA4 uses edge-wise forward projections, a receiver-wise transpose, shared SO(2) derivatives and joint radial evaluation. For the MACE and SevenNet moving-cell evaluators the neighbor list can be reused while it covers the current cutoff. DeepPot updates its list for each geometry.
 
-For MACE, select either checkpoint with `--model`. Small uses scalar second-layer messages and Medium uses scalar and vector messages. The moving-cell calculator selects the same kernels as fixed-cell NVE and divides the configurational virial by the current volume.
+For MACE, supply the original checkpoint with `--model`. The moving-cell calculator selects the same kernels as fixed-cell NVE and divides the configurational virial by the current volume.
 
 ```bash
 conservative-md --framework mace --model "$checkpoint" --structure initial.extxyz \
