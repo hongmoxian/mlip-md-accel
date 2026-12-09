@@ -1,0 +1,38 @@
+// Medium R0 uses one warp per 32 output channels.
+// Preserve the original sender order for each harmonic accumulator.
+extern "C" __global__ __launch_bounds__(forward_threads_per_block)
+void symmetrix_r0_forward_v1(R0Args args) {
+    static_assert(forward_threads_per_block == 32 && r0_l_max == 3);
+    constexpr int tiles = channel_count / 32;
+    const Scalar* harmonics = static_cast<const Scalar*>(args.harmonics_raw);
+    for (long long task=blockIdx.x; task<args.num_nodes*tiles; task+=gridDim.x) {
+        const long long receiver = task / tiles;
+        const int channel = (task % tiles)*32 + threadIdx.x;
+        const int receiver_type = args.type_to_active[args.node_types[receiver]];
+        const int begin = args.first_neigh[receiver];
+        Scalar values[harmonic_count] = {};
+        for (int local=0; local<args.num_neigh[receiver]; ++local) {
+            const int edge = begin + local;
+            const Scalar r = args.radius[edge];
+            if (!edge_is_active(args.cutoff, r)) continue;
+            const int sender = args.type_to_active[args.neigh_types[edge]];
+            const int pair = receiver_type*args.active_type_count + sender;
+            const auto coords = radial_spline_coordinates(args.radial, r);
+            #pragma unroll
+            for (int l=0; l<=r0_l_max; ++l) {
+                Scalar unused;
+                const Scalar radial = radial_spline_from_coordinates(
+                    args.radial, pair, l*channel_count+channel, coords, &unused);
+                #pragma unroll
+                for (int m=0; m<2*l+1; ++m) {
+                    const int component = l*l+m;
+                    values[component] += radial*harmonics[edge*harmonic_count+component];
+                }
+            }
+        }
+        const Scalar scale = args.apply_density_scale ? args.density_state[receiver] : Scalar(1);
+        auto* out = static_cast<Scalar*>(args.output_raw)+receiver*harmonic_count*channel_count+channel;
+        #pragma unroll
+        for (int i=0; i<harmonic_count; ++i) out[i*channel_count] = scale*values[i];
+    }
+}

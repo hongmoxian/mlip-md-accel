@@ -92,6 +92,92 @@ windows. The times are the median of the two independent process medians.
 
 [Individual timing windows](../paper/benchmarks/mace-medium-transfer/vector-edgewarp8-v100.csv)
 
+## Medium R0 one-pass and R1 L2/register accumulation
+
+For XL 0.2.0 compact exports with the Medium 128-scalar + 128-vector R1
+contract, `--medium-onepass-l2-reg` builds dense spline modules in either
+precision. R0 visits each receiver's neighbors once per 32-channel tile,
+accumulating all four harmonic orders. R1 keeps the eight-warps-per-block
+edge schedule, uses L2-cache loads for the receiver adjoints, and accumulates
+the four source gradients per channel in registers before writing to shared
+memory. Cutoffs, spline coefficients, neighbor skin and the MD timestep
+are properties of the original model and input.
+
+Build one bundle per compact export, precision and GPU architecture. The
+FP32 runner uses XL's fixed-cell MPI speed path, even when launching one
+rank. For this runtime, start with a separate clean XL v0.2.0 checkout
+(`xl_mpi`), the LAMMPS revision used above (`lammps`), and GPU-aware MPI.
+From the mlip-md-accel checkout:
+
+```bash
+arch=70   # V100; use 80 for A100
+for patch in paper-speed flat-edge-geometry medium-fixed-mpi; do
+    git -C "$xl_mpi" apply "$PWD/lammps/patches/$patch.patch"
+done
+python "$xl_mpi/tools/symmetrix_build.py" lammps --source "$lammps" \
+    --prefix "$PWD/build-native/mpi-sm${arch}/install" --build-root "$PWD/build-native/mpi-sm${arch}/build" \
+    --backend cuda --arch "sm${arch}" --host-cxx g++ --mpi on --mpi-cxx mpicxx \
+    --require-gpu-aware-mpi --particle-mesh off
+lmp="$PWD/build-native/mpi-sm${arch}/install/bin/lmp"
+```
+
+With `compact` pointing to the OMAT-0 Medium export, build into a new
+directory. The runner verifies the model and cubin hashes and reads the
+dtype from `medium-onepass.json`.
+
+```bash
+dtype=float32   # or float64
+modules="models/omat0/onepass-sm${arch}-${dtype}"
+python lammps/prepare.py --model "$compact" --out "$modules" --arch "$arch" \
+    --medium-onepass-l2-reg --precision "$dtype"
+python lammps/run.py --lmp "$lmp" --model "$compact" --modules "$modules" \
+    --case sto5000 --ensemble nve --route C
+```
+
+Route C uses dense spline rows and the optimized R0 and R1 modules with
+flat-edge refresh. Route A uses stock R0/R1 modules from the same build.
+The FP64 single-rank path uses `symmetrix/mace/kk` and an explicit M1. The
+FP32 path uses `symmetrix/mace/float32/kk`. The runner launches one rank.
+For a multi-rank FP32 fixed, orthogonal, periodic cell, launch one MPI rank
+per GPU using the MPI-enabled binary above. With `modules` set to the
+absolute bundle directory as a LAMMPS variable, keep the existing MD input
+and use:
+
+```lammps
+pair_style symmetrix/mace/float32/kk mpi_message_passing streamed_edges direct profile speed &
+    jit_device_artifact "${modules}/r1-edgewarp8-l2-reg.cubin" jit_device_blocks_per_compute_unit 8 &
+    jit_r0_device_artifact "${modules}/r0-onepass.cubin" jit_r0_device_blocks_per_compute_unit 3 &
+    jit_r0_device_schedule receiver-edge16 paper_speed_m1 "${modules}/m1-upstream.cubin"
+```
+
+Set `MLIP_LMP_FLAT_EDGE_REFRESH=1` and `MLIP_XL_SPLINE_ROWS=off` for this dense
+bundle. Check that every rank reports the intended R0, R1 and M1 and that
+moving steps increase the coordinate refresh count. On an existing single-GPU
+FP32 capacity installation with FP32 flat-edge support, the same R0/R1
+modules can replace the original ones while retaining the existing chunk32
+M0 (8 blocks/SM). This was the single-rank configuration for the A100 timing.
+
+FP32 full-step medians for 5,000-atom SrTiO₃ with MACE-OMAT-0 Medium are
+shown in ms/step. The V100 rows used a separate fixed-cell MPI driver,
+a 1.0 Å neighbor skin, a 0.5 fs timestep, and six independently ordered
+comparisons per GPU count. The A100 row used a single GPU, a 0.5 Å skin,
+a 0.5 fs timestep and three independent timings per implementation.
+
+| GPUs | Stock XL | Original combo + edgewarp8 | One-pass + edgewarp8 L2/register | JET |
+|---|---:|---:|---:|---:|
+| V100-SXM2 ×4 | 18.009 | 16.168 | 15.537 | — |
+| V100-SXM2 ×8 | 12.999 | 15.717 | 15.294 | — |
+| A100 ×1 | — | — | 14.252 | 15.261 |
+
+The complete FP64 combination was checked on a single V100-SXM2 using
+625-atom SrTiO₃ and the OMAT-0 Medium export. Both stock and optimized
+modules advanced 11 NVE steps. Stock XL also recomputed the optimized
+trajectory's final coordinates. Across the initial and common final geometry
+the largest absolute force component difference was 3.6 × 10⁻¹⁴ eV/Å and
+the largest configurational pressure component difference was 4.4 × 10⁻¹¹ bar.
+The 5,000-atom speed comparisons above apply to FP32. FP64 speedups for
+the combined changes and A100 FP64 runtime parity remain unmeasured.
+
 ## Collect energy and configurational pressure every LAMMPS step
 
 Rebuild `lmp-rows` with the `build_xl_rows.py` command above to install `fix xl/pair/observables`. Existing compact exports and CUDA modules can be reused. With shared-row modules, `lammps/run.py` detects the fix in the executable and reports `"sampler": "pair"` in its output. An older executable uses the standard sampler. Set `--sampler standard` or `--sampler pair` to select the implementation for a comparison.

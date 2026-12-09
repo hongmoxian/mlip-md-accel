@@ -25,12 +25,32 @@ CASES = {
 }
 
 
-def modules_for(directory, model, route, cu):
+def onepass_manifest(directory):
+    path = directory / "medium-onepass.json"
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def modules_for(directory, model, route, cu, *, onepass=None):
     modified = route in "BC"
     modules = {"M1": "m1-upstream"}
     if cu:
         modules["M0"] = "m0-upstream"
     paths = {}
+    if onepass is None:
+        onepass = onepass_manifest(directory)
+    if onepass:
+        if cu or onepass["schema"] != 1 or onepass["dtype"] not in ("float32", "float64"):
+            raise ValueError("Incompatible Medium one-pass bundle or case")
+        if onepass["compact_sha256"] != hashlib.sha256(model.read_bytes()).hexdigest():
+            raise ValueError("Medium one-pass bundle was built for a different model")
+        modules["R0"] = "r0-onepass" if modified else "r0-upstream"
+        modules["R1"] = "r1-edgewarp8-l2-reg" if modified else "r1-upstream"
+        for stage, name in modules.items():
+            path = directory / (name + ".cubin")
+            if hashlib.sha256(path.read_bytes()).hexdigest() != onepass["modules"][name]["cubin_sha256"]:
+                raise ValueError(f"Medium one-pass checksum mismatch for {name}")
+            paths[stage] = path
+        return paths
     if modified and (directory / "spline-rows.json").is_file():
         from mace_md_lab.xl_rows import artifacts
         paths.update({key.upper(): path for key, path in artifacts(model, directory).items()})
@@ -56,7 +76,7 @@ def has_pair_sampler(lmp):
     return any(token.rstrip("*") == "xl/pair/observables" for token in help_text.split())
 
 
-def input_text(case, model, paths, *, ensemble="nve", warmup=None, steps=None, sampler="standard"):
+def input_text(case, model, paths, *, ensemble="nve", warmup=None, steps=None, sampler="standard", precision="float64"):
     data, symbols, _, default_warmup, default_steps = CASES[case]
     warmup = default_warmup if warmup is None else warmup
     steps = default_steps if steps is None else steps
@@ -72,9 +92,13 @@ def input_text(case, model, paths, *, ensemble="nve", warmup=None, steps=None, s
         velocity = "velocity all create 300 80931 mom yes rot no dist gaussian\n"
         if ensemble == "npt":
             integrator = "npt temp 300 300 0.1 tri 1.0 1.0 1.0"
+    pair_style = {"float32": "symmetrix/mace/float32/kk", "float64": "symmetrix/mace/kk"}[precision]
+    fp32 = precision == "float32"
+    domain_mode = "mpi_message_passing" if fp32 else "no_domain_decomposition"
+    r0_blocks = 3 if fp32 else 4
     options = [f'jit_device_artifact "{paths["R1"]}" jit_device_blocks_per_compute_unit 8',
-               f'jit_r0_device_artifact "{paths["R0"]}" jit_r0_device_blocks_per_compute_unit 4 jit_r0_device_schedule receiver-edge16',
-               f'paper_speed_m1 "{paths["M1"]}"']
+               f'jit_r0_device_artifact "{paths["R0"]}" jit_r0_device_blocks_per_compute_unit {r0_blocks} jit_r0_device_schedule receiver-edge16']
+    options.append(f'paper_speed_m1 "{paths["M1"]}"')
     if "M0" in paths:
         options.append(f'jit_m0_device_artifact "{paths["M0"]}" jit_m0_device_blocks_per_compute_unit 2 jit_m0_device_schedule chunk32')
     if sampler == "pair":
@@ -90,7 +114,7 @@ atom_modify map array
 boundary p p p
 newton on
 read_data "{data}"
-{box_command}pair_style symmetrix/mace/kk no_domain_decomposition streamed_edges direct profile speed {' '.join(options)}
+{box_command}pair_style {pair_style} {domain_mode} streamed_edges direct profile speed {' '.join(options)}
 pair_coeff * * "{model}" {symbols}
 neighbor 1.0 bin
 neigh_modify every 1 delay 0 check yes
@@ -112,14 +136,18 @@ def measure(lmp, model, directory, case, route, *, ensemble="nve", warmup=None, 
     _, _, atoms, _, default_steps = CASES[case]
     steps = default_steps if steps is None else steps
     flat = route in "CD" and (ensemble == "nve" or reuse_changing_cell)
-    paths = modules_for(directory, model, route, case == "cu")
+    onepass = onepass_manifest(directory)
+    paths = modules_for(directory, model, route, case == "cu", onepass=onepass)
+    precision = onepass.get("dtype", "float64")
     if sampler == "auto":
         sampler = "pair" if (directory / "spline-rows.json").is_file() and has_pair_sampler(lmp) else "standard"
     env = dict(os.environ, OMP_NUM_THREADS="1", MLIP_LMP_FLAT_EDGE_REFRESH=str(int(flat)))
+    if onepass:
+        env["MLIP_XL_SPLINE_ROWS"] = "off"
     with tempfile.TemporaryDirectory() as work:
         script = Path(work) / "in.md"
         script.write_text(input_text(case, model, paths, ensemble=ensemble, warmup=warmup, steps=steps,
-                                     sampler=sampler))
+                                     sampler=sampler, precision=precision))
         result = subprocess.run([lmp, "-k", "on", "g", "1", "-sf", "kk", "-pk", "kokkos",
                                  "neigh", "half", "newton", "on", "-in", str(script),
                                  "-log", "none"], cwd=work, env=env, text=True,
@@ -133,7 +161,10 @@ def measure(lmp, model, directory, case, route, *, ensemble="nve", warmup=None, 
     plan = re.search(r"^MLIP_PAPER_SPEED (.+)$", log, re.M)
     flags = dict(item.split("=", 1) for item in plan[1].split()) if plan else {}
     expected = dict(plan="mh0-direct-speed", R0="generated", R0loader="device_module",
-                    harmonic="y-only-direct-v1", R1f="1", R1r="1", M1f="1", M1r="1")
+                    R1f="1", R1r="1", M1f="1", M1r="1")
+    harmonics = ("y-only-direct-v1", "retained") if precision == "float32" else ("y-only-direct-v1",)
+    if flags.get("harmonic") not in harmonics:
+        raise ValueError("Unexpected XL harmonic storage policy")
     if any(flags.get(k) != v for k, v in expected.items()) or int(flags.get("R0launch", 0)) < 1:
         raise ValueError("LAMMPS did not activate the requested XL kernels")
     names = re.search(r"^MLIP_PAPER_MODULES (.+)$", log, re.M)

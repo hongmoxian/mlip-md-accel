@@ -2,6 +2,9 @@
 
 Use [the independent ase54 pair](native_mace_gpu/ase54/README.md) with the original Small or Medium checkpoint. For the XL runtime with shared spline rows, follow the [Small/Medium build guide](../docs/xl.md). The [V100 benchmark tables](../paper/benchmarks/mace-md-v100/README.md) cover fixed and fully flexible cells.
 
+For the OMAT-0 Medium FP32/FP64 R0 one-pass and edgewarp8 L2/register kernels,
+see the [module and fixed-cell MPI build instructions](../docs/xl.md#medium-r0-one-pass-and-r1-l2register-accumulation).
+
 ## Original Small XL benchmark
 
 The original paper compares three GPU configurations. LAMMPS integrates positions and velocities and builds the neighbor list. XL evaluates radial values and slopes from the same 8,192-knot splines in all three configurations.

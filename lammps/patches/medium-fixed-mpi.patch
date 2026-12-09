@@ -1,0 +1,232 @@
+--- a/pair_symmetrix/pair_symmetrix_mace_kokkos.cpp
++++ b/pair_symmetrix/pair_symmetrix_mace_kokkos.cpp
+@@ -109,8 +109,8 @@
+ template<class DeviceType, typename Precision>
+ void PairSymmetrixMACEKokkos<DeviceType, Precision>::compute(int eflag, int vflag)
+ {
+-  if (mlip_flat_geometry && (comm->nprocs != 1 || mode != "no_domain_decomposition"))
+-    error->all(FLERR, "MLIP flat-edge geometry supports one rank and no_domain_decomposition");
++  if (mlip_flat_geometry && mode != "mpi_message_passing" && mode != "no_domain_decomposition")
++    error->all(FLERR, "MLIP flat-edge geometry requires direct local or MPI message passing");
+   const bool time_pair = execution_timing_enabled != 0.0;
+   if (time_pair) Kokkos::fence("Symmetrix timing pair begin");
+   const double pair_start = time_pair ? platform::walltime() : 0.0;
+@@ -125,7 +125,8 @@
+   if (execution_pair_evaluation_count == 1.0 && !paper_speed_m1.empty()) {
+     const auto& plan = mace->execution_plan_report().selected_id;
+     const bool selected = plan == "mh0-direct-speed" &&
+-      mace->harmonic_storage_policy_name() == "y-only-direct-v1" &&
++      (mace->harmonic_storage_policy_name() == "y-only-direct-v1" ||
++       (std::is_same_v<Precision,float> && mace->harmonic_storage_policy_name() == "retained")) &&
+       mace->r0_loader_implementation_name() == "device_module" &&
+       mace->r0_implementation_name() == "generated" &&
+       (jit_m0_device_artifact.empty() || mace->m0_implementation_name() == "device_module");
+@@ -145,7 +146,10 @@
+       mace->m0_implementation_name(), mace->standard_m0_module_forward_launch_count,
+       mace->standard_m0_module_reverse_launch_count, jit_r0_device_artifact, jit_device_artifact,
+       paper_speed_m1, jit_m0_device_artifact.empty() ? "(automatic)" : jit_m0_device_artifact);
+-    if (!selected || !launched)
++    int all_executed = selected && launched;
++    if (comm->nprocs > 1)
++      MPI_Allreduce(MPI_IN_PLACE, &all_executed, 1, MPI_INT, MPI_MIN, world);
++    if (!all_executed)
+       error->all(FLERR, "Requested paper speed profile did not execute its required modules");
+   }
+   if (eflag || vflag) atomKK->modified(execution_space,datamask_modify);
+@@ -488,16 +492,16 @@
+       "pair_style symmetrix/mace/kk M0/R0 device artifacts require "
+       "jit_device_artifact");
+   if (!paper_speed_m1.empty()) {
+-    if (!std::is_same_v<Precision,double> || !std::is_same_v<DeviceType,LMPDeviceType> ||
+-        mode != "no_domain_decomposition" || comm->nprocs != 1 || streamed_edges != "direct" ||
++    if ((!std::is_same_v<Precision,double> && mode != "mpi_message_passing") || !std::is_same_v<DeviceType,LMPDeviceType> ||
++        (mode != "no_domain_decomposition" && mode != "mpi_message_passing") || streamed_edges != "direct" ||
+         execution_profile != "speed" || !debug_execution_plan.empty() || allow_fixed_workspace ||
+         jit_device_artifact.empty() || jit_r0_device_artifact.empty() ||
+-        jit_device_blocks_per_compute_unit != 8 || jit_r0_device_blocks_per_compute_unit != 4 ||
++        jit_device_blocks_per_compute_unit != 8 || jit_r0_device_blocks_per_compute_unit != (std::is_same_v<Precision,float> ? 3 : 4) ||
+         jit_r0_device_schedule != "receiver-edge16" ||
+         (!jit_m0_device_artifact.empty() &&
+          (jit_m0_device_schedule != "chunk32" || jit_m0_device_blocks_per_compute_unit != 2)))
+-      error->all(FLERR, "paper_speed_m1 requires single-rank FP64 device direct/speed, R1 at 8, "
+-                        "receiver-edge16 R0 at 4 and, if supplied, chunk32 M0 at 2 blocks/SM");
++      error->all(FLERR, "paper_speed_m1 requires device direct/speed (FP32 in MPI mode only), R1 at 8, "
++                        "receiver-edge16 R0 at 3 (FP32) or 4 (FP64) and, if supplied, chunk32 M0 at 2 blocks/SM");
+   }
+   if (has_operator_artifact && execution_profile != "capacity" && paper_speed_m1.empty())
+     error->all(
+@@ -736,8 +740,11 @@
+     if (!paper_speed_m1.empty()) {
+       mace->load_m1_device_module(paper_speed_m1, "chunk32", 2);
+       mace->set_kernel_launch_policy("static");
+-      mace->harmonic_storage_policy_pinned = true;
+-      mace->set_harmonic_storage_policy("y-only-direct-v1");
++      // FP32 selects geometry and harmonics together when the local graph is known.
++      if constexpr (std::is_same_v<Precision,double>) {
++        mace->harmonic_storage_policy_pinned = true;
++        mace->set_harmonic_storage_policy("y-only-direct-v1");
++      }
+     }
+     mace->set_execution_plan_request(
+       mace->streamed_edges_mode(), execution_profile, debug_execution_plan);
+@@ -1609,6 +1616,19 @@
+     || execution_graph_generation == 0 || neighbor->ago == 0
+     || num_nodes != execution_num_nodes
+     || num_feature_nodes != execution_num_feature_nodes;
++  const bool flat = mlip_flat_geometry;
++  if (flat) {
++    if (!stable_execution || streamed_edges != "direct" || execution_profile != "speed" ||
++        domain->dimension != 3 || domain->triclinic || !domain->xperiodic ||
++        !domain->yperiodic || !domain->zperiodic || execution_space != Device)
++      error->all(FLERR, "MPI flat-edge geometry requires fully periodic orthogonal device direct/speed");
++    const std::array<double,3> lengths = {domain->xprd, domain->yprd, domain->zprd};
++    if (mlip_flat_builds && lengths != mlip_flat_box_lengths)
++      error->all(FLERR, "MPI flat-edge geometry requires a fixed cell");
++    mlip_flat_box_lengths = lengths;
++    rebuild_topology = rebuild_topology || neighbor->lastcall != mlip_flat_neighbor_step ||
++      d_neighbors.data() != mlip_flat_neighbor_rows || d_ilist.data() != mlip_flat_receiver_list;
++  }
+   std::uint64_t feature_fingerprint = 0;
+   std::uint64_t receiver_fingerprint = 0;
+   if (stable_execution) {
+@@ -1721,6 +1741,9 @@
+   if (neigh_types.size() < num_edges) Kokkos::realloc(neigh_types, num_edges);
+   auto neigh_indices = Kokkos::subview(this->neigh_indices, Kokkos::make_pair(0,num_edges));
+   auto neigh_types = Kokkos::subview(this->neigh_types, Kokkos::make_pair(0,num_edges));
++  if (flat && mpi_flat_receivers.extent(0) < static_cast<std::size_t>(num_edges))
++    Kokkos::realloc(mpi_flat_receivers, num_edges);
++  const auto edge_receivers = mpi_flat_receivers;
+   if (rebuild_topology)
+     Kokkos::parallel_for(
+       "PairSymmetrixMACEKokkos::set_mpi_edge_topology",
+@@ -1738,6 +1761,7 @@
+             include_edge = dx*dx + dy*dy + dz*dz < r_cut_squared;
+           }
+           if (include_edge) {
++            if (flat) edge_receivers(ij) = i;
+             neigh_indices(ij) = j;
+             neigh_types(ij) = mace_types(type(j)-1);
+             ij += 1;
+@@ -1813,35 +1837,61 @@
+       this->r,
+       Kokkos::make_pair(
+         std::size_t(0), static_cast<std::size_t>(num_edges)));
+-    Kokkos::parallel_for(
+-      rebuild_topology
+-        ? "PairSymmetrixMACEKokkos::set_mpi_edge_geometry"
+-        : "PairSymmetrixMACEKokkos::update_mpi_edge_geometry",
+-      num_nodes,
+-      KOKKOS_LAMBDA (const int ii) {
+-        const int i = d_ilist(ii);
+-        const double x_i = x(i,0);
+-        const double y_i = x(i,1);
+-        const double z_i = x(i,2);
+-        int ij = first_neigh(ii);
+-        for (int jj=0; jj<d_numneigh(i); ++jj) {
+-          const int j = (d_neighbors(i,jj) & NEIGHMASK);
+-          const double dx = x(j,0) - x_i;
+-          const double dy = x(j,1) - y_i;
+-          const double dz = x(j,2) - z_i;
+-          const double r_squared = dx*dx + dy*dy + dz*dz;
+-          if (stable_execution || r_squared < r_cut_squared) {
+-            const double distance = std::sqrt(r_squared);
+-            const double scale = stable_execution && distance >= r_cut
+-              ? r_cut/distance : 1.0;
+-            xyz(3*ij) = scale*dx;
+-            xyz(3*ij+1) = scale*dy;
+-            xyz(3*ij+2) = scale*dz;
+-            r(ij) = scale*distance;
+-            ij += 1;
++    if (flat) {
++      // Ghost slots carry the periodic image shift chosen by LAMMPS.
++      Kokkos::parallel_for("MLIP::mpi_flat_edge_geometry", num_edges,
++        KOKKOS_LAMBDA (const int edge) {
++          const int i = edge_receivers(edge);
++          const int j = neigh_indices(edge);
++          const double dx = x(j,0) - x(i,0);
++          const double dy = x(j,1) - x(i,1);
++          const double dz = x(j,2) - x(i,2);
++          const double distance = std::sqrt(dx*dx + dy*dy + dz*dz);
++          const double scale = distance >= r_cut ? r_cut/distance : 1.0;
++          xyz(3*edge) = scale*dx;
++          xyz(3*edge+1) = scale*dy;
++          xyz(3*edge+2) = scale*dz;
++          r(edge) = scale*distance;
++        });
++      if (rebuild_topology) {
++        ++mlip_flat_builds;
++        mlip_flat_neighbor_step = neighbor->lastcall;
++        mlip_flat_neighbor_rows = d_neighbors.data();
++        mlip_flat_receiver_list = d_ilist.data();
++      } else {
++        ++mlip_flat_refreshes;
++      }
++    } else {
++      Kokkos::parallel_for(
++        rebuild_topology
++          ? "PairSymmetrixMACEKokkos::set_mpi_edge_geometry"
++          : "PairSymmetrixMACEKokkos::update_mpi_edge_geometry",
++        num_nodes,
++        KOKKOS_LAMBDA (const int ii) {
++          const int i = d_ilist(ii);
++          const double x_i = x(i,0);
++          const double y_i = x(i,1);
++          const double z_i = x(i,2);
++          int ij = first_neigh(ii);
++          for (int jj=0; jj<d_numneigh(i); ++jj) {
++            const int j = (d_neighbors(i,jj) & NEIGHMASK);
++            const double dx = x(j,0) - x_i;
++            const double dy = x(j,1) - y_i;
++            const double dz = x(j,2) - z_i;
++            const double r_squared = dx*dx + dy*dy + dz*dz;
++            if (stable_execution || r_squared < r_cut_squared) {
++              const double distance = std::sqrt(r_squared);
++              const double scale = stable_execution && distance >= r_cut
++                ? r_cut/distance : 1.0;
++              xyz(3*ij) = scale*dx;
++              xyz(3*ij+1) = scale*dy;
++              xyz(3*ij+2) = scale*dz;
++              r(ij) = scale*distance;
++              ij += 1;
++            }
+           }
+-        }
+-      });
++        });
++    }
+
+     if (stable_execution) {
+       const bool single_layer = mace->single_layer_readout;
+--- a/pair_symmetrix/pair_symmetrix_mace_kokkos.h
++++ b/pair_symmetrix/pair_symmetrix_mace_kokkos.h
+@@ -129,6 +129,7 @@
+   // indices would silently collapse distinct images in cells shorter than 2*rc.
+   bool mlip_flat_geometry = false;
+   Kokkos::View<int*[2]> mlip_flat_edge_atoms;
++  Kokkos::View<int*> mpi_flat_receivers;
+   Kokkos::View<tagint*> mlip_flat_receiver_tags;
+   int mlip_flat_nlocal = -1;
+   int mlip_flat_nghost = -1;
+--- a/tools/mpi_gpu_aware_probe.cpp
++++ b/tools/mpi_gpu_aware_probe.cpp
+@@ -13,6 +13,7 @@
+     return 2;
+   }
+
++  MPI_Init(&argc, &argv);
+   int compile_time = 0;
+   int runtime = 0;
+   const char *method = "unavailable";
+@@ -30,10 +31,12 @@
+ #endif
+   } else {
+     std::fprintf(stderr, "unsupported accelerator: %s\n", argv[1]);
++    MPI_Finalize();
+     return 2;
+   }
+
+   std::printf("method=%s compile_time=%d runtime=%d\n", method, compile_time,
+               runtime);
++  MPI_Finalize();
+   return std::strcmp(method, "unavailable") != 0 && runtime != 0 ? 0 : 3;
+ }
