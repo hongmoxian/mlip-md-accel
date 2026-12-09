@@ -1,0 +1,84 @@
+// Port of mlip-md-accel edgewarp8 to the 128 scalar + 128 vector channel R1.
+// Per-edge tensor contractions are emitted from the exact XL coupling program.
+extern "C" __global__ __launch_bounds__(256)
+void symmetrix_factorized_reverse_fused_v2(
+    SymmetrixJitCudaR1SourceArgsV2 source_args, SymmetrixJitCudaR1EdgeArgsV2 edge_args)
+{
+    constexpr int warps = 8, features = 4 * 128;
+    __shared__ Scalar source_features[features];
+    __shared__ Scalar partial[warps][features];
+    __shared__ Scalar gradients[warps][48];
+    const int lane = threadIdx.x % 32;
+    const int warp = threadIdx.x / 32;
+    const auto* harmonics_values = static_cast<const Scalar*>(edge_args.harmonics_values);
+    const auto* stored_gradients = static_cast<const Scalar*>(edge_args.harmonics_gradients);
+    const auto* h = static_cast<const Scalar*>(edge_args.neighbor_features);
+    auto* source_adjoint = static_cast<Scalar*>(source_args.source_adjoint);
+    Scalar* source_values = partial[warp];
+    for (long long source = blockIdx.x; source < source_args.num_nodes; source += gridDim.x) {
+        const int begin = source_args.source_offsets[source];
+        const int end = source_args.source_offsets[source+1];
+        if (begin == end) continue;
+        for (int i = threadIdx.x; i < features; i += blockDim.x)
+            source_features[i] = h[source*features+i];
+        for (int i = lane; i < features; i += 32) source_values[i] = Scalar(0);
+        __syncthreads();
+        // Type comes from the incident edge, also for ghost sources.
+        const int source_type = source_args.type_to_active[
+            source_args.neigh_types[source_args.source_edges[begin]]];
+        for (int slot = begin+warp; slot < end; slot += warps) {
+            const int edge = source_args.source_edges[slot];
+            const double radius = source_args.radius[edge];
+            if (!edge_is_active(source_args.cutoff, radius)) continue;
+            const int receiver = source_args.edge_receivers[edge];
+            const int receiver_type = source_args.type_to_active[source_args.node_types[receiver]];
+            const int edge_type = pair_type(receiver_type, source_type, source_args.active_type_count);
+            const EvaluationPoint point = evaluation_point(source_args.radial, radius);
+            const std::size_t edge_offset = std::size_t(edge)*16;
+            const std::size_t coordinate_offset = std::size_t(edge)*3;
+            const bool float_xyz = edge_args.coordinate_scalar_size == sizeof(float);
+            const double* xyz64 = static_cast<const double*>(edge_args.xyz);
+            const float* xyz32 = static_cast<const float*>(edge_args.xyz);
+            const double div = edge_args.coordinates_are_unit ? 1.0 : radius;
+            const Scalar x_over_r = Scalar((float_xyz ? double(xyz32[coordinate_offset]) : xyz64[coordinate_offset])/div);
+            const Scalar y_over_r = Scalar((float_xyz ? double(xyz32[coordinate_offset+1]) : xyz64[coordinate_offset+1])/div);
+            const Scalar z_over_r = Scalar((float_xyz ? double(xyz32[coordinate_offset+2]) : xyz64[coordinate_offset+2])/div);
+            const Scalar* edge_gradients = stored_gradients ? stored_gradients+3*edge_offset : gradients[warp];
+            if (!stored_gradients) {
+                if (lane == 0) {
+                    if (!edge_args.coordinates_are_unit && float_xyz) {
+                        double cartesian[3] = {xyz32[coordinate_offset], xyz32[coordinate_offset+1], xyz32[coordinate_offset+2]};
+                        direct_harmonic_gradients(cartesian, sizeof(double), 0, 0, radius, gradients[warp]);
+                    } else {
+                        direct_harmonic_gradients(edge_args.xyz, edge_args.coordinate_scalar_size,
+                            edge_args.coordinates_are_unit, coordinate_offset, radius, gradients[warp]);
+                    }
+                }
+                __syncwarp();
+            }
+            Scalar local_force_x = 0, local_force_y = 0, local_force_z = 0;
+            for (int channel = lane; channel < 128; channel += 32) {
+                @XL_VECTOR_CONTRACTIONS@
+            }
+            for (int offset = 16; offset > 0; offset /= 2) {
+                local_force_x += __shfl_down_sync(0xffffffffu, local_force_x, offset);
+                local_force_y += __shfl_down_sync(0xffffffffu, local_force_y, offset);
+                local_force_z += __shfl_down_sync(0xffffffffu, local_force_z, offset);
+            }
+            if (lane == 0) {
+                edge_args.directed_forces[coordinate_offset] -= double(local_force_x);
+                edge_args.directed_forces[coordinate_offset+1] -= double(local_force_y);
+                edge_args.directed_forces[coordinate_offset+2] -= double(local_force_z);
+            }
+            __syncwarp();
+        }
+        __syncthreads();
+        for (int i = threadIdx.x; i < features; i += blockDim.x) {
+            Scalar sum = 0;
+            #pragma unroll
+            for (int w = 0; w < warps; ++w) sum += partial[w][i];
+            source_adjoint[source*features+i] += sum;
+        }
+        __syncthreads();
+    }
+}
