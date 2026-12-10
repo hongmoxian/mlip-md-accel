@@ -1,0 +1,100 @@
+A100 JET torch.compile=1 graph=1
+JET capture error mode global
+LAMMPS (22 Jul 2025 - Update 6)
+KOKKOS mode with Kokkos version 4.6.2 is enabled
+  will use up to 1 GPU(s) per node
+  using 1 OpenMP thread(s) per MPI task
+Reading data file ...
+  orthogonal box = (0 0 0) to (39.05 39.05 39.05)
+  1 by 1 by 1 MPI processor grid
+  reading atoms ...
+  5000 atoms
+  reading velocities ...
+  5000 velocities
+  read_data CPU = 0.038 seconds
+/opt/gengzi/pub/softwares/venvs/mace-0.3.14-sm80/lib/python3.12/site-packages/e3nn/o3/_wigner.py:10: UserWarning: Environment variable TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD detected, since the`weights_only` argument was not explicitly passed to `torch.load`, forcing weights_only=False.
+  _Jd, _W3j_flat, _W3j_indices = torch.load(os.path.join(os.path.dirname(__file__), 'constants.pt'))
+Global-only ave/time sampler active
+Neighbor list info ...
+  update: every = 1 steps, delay = 0 steps, check = yes
+  max neighbors/atom: 2000, page size: 100000
+  master list distance cutoff = 6.5
+  ghost atom cutoff = 6.5
+  binsize = 6.5, bins = 7 7 7
+  1 neighbor lists, perpetual/occasional/extra = 1 0 0
+  (1) pair jet/mliap/kk, perpetual
+      attributes: full, newton on, kokkos_device
+      pair build: full/bin/kk/device
+      stencil: full/bin/3d
+      bin: kk/device
+Setting up Verlet run ...
+  Unit style    : metal
+  Current step  : 0
+  Time step     : 0.0005
+JET cuEq same-stream DLPack active
+A100 JET runtime: cuEq 0.9.1 torch 2.9.1+cu128
+A100 JET FP32 fused 0
+A100 JET FP32 fused 1
+E1210 13:06:54.270000 2760696 torch/_guards.py:368] [18/0] Error while creating guard:
+E1210 13:06:54.270000 2760696 torch/_guards.py:368] [18/0] Name: "L['self']._modules['non_linearity'].irreps_in[0][1]"
+E1210 13:06:54.270000 2760696 torch/_guards.py:368] [18/0]     Source: local_unspecialized_nn_module
+E1210 13:06:54.270000 2760696 torch/_guards.py:368] [18/0]     Create Function: SEQUENCE_LENGTH
+E1210 13:06:54.270000 2760696 torch/_guards.py:368] [18/0]     Guard Types: ['TYPE_MATCH']
+E1210 13:06:54.270000 2760696 torch/_guards.py:368] [18/0]     Code List: ["___check_type_id(L['self']._modules['non_linearity'].irreps_in[0][1], 172912864)"]
+E1210 13:06:54.270000 2760696 torch/_guards.py:368] [18/0]     Object Weakref: None
+E1210 13:06:54.270000 2760696 torch/_guards.py:368] [18/0]     Guarded Class Weakref: <weakref at 0x1510dae86d40; to 'type' at 0xa4e70e0 (Irrep)>
+E1210 13:06:54.270000 2760696 torch/_guards.py:368] [18/0] Traceback (most recent call last):
+E1210 13:06:54.270000 2760696 torch/_guards.py:368] [18/0]   File "/opt/gengzi/pub/softwares/venvs/mace-0.3.14-sm80/lib/python3.12/site-packages/torch/_guards.py", line 366, in create
+E1210 13:06:54.270000 2760696 torch/_guards.py:368] [18/0]     return self.create_fn(builder, self)
+E1210 13:06:54.270000 2760696 torch/_guards.py:368] [18/0]            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E1210 13:06:54.270000 2760696 torch/_guards.py:368] [18/0]   File "/opt/gengzi/pub/softwares/venvs/mace-0.3.14-sm80/lib/python3.12/site-packages/torch/_dynamo/guards.py", line 2292, in SEQUENCE_LENGTH
+E1210 13:06:54.270000 2760696 torch/_guards.py:368] [18/0]     if len(value) == 0:
+E1210 13:06:54.270000 2760696 torch/_guards.py:368] [18/0]        ^^^^^^^^^^
+E1210 13:06:54.270000 2760696 torch/_guards.py:368] [18/0]   File "/opt/gengzi/pub/softwares/venvs/mace-0.3.14-sm80/lib/python3.12/site-packages/e3nn/o3/_irreps.py", line 238, in __len__
+E1210 13:06:54.270000 2760696 torch/_guards.py:368] [18/0]     raise NotImplementedError
+E1210 13:06:54.270000 2760696 torch/_guards.py:368] [18/0] NotImplementedError
+LAMMPS_MLIAP_MACE_Graph: torch.compile failed (InternalTorchDynamoError), running uncompiled
+W1210 13:06:54.293000 2760696 torch/fx/_symbolic_trace.py:52] is_fx_tracing will return true for both fx.symbolic_trace and torch.export. Please use is_fx_tracing_symbolic_tracing() for specifically fx.symbolic_trace or torch.compiler.is_compiling() for specifically torch.export/compile.
+LAMMPS_MLIAP_MACE_Graph: capture 1 key (5000, 5000, 409600, 14080, 0)
+Per MPI rank memory allocation (min/avg/max) = 7814 | 7814 | 7814 Mbytes
+   Step        Atoms        PotEng        c_cfg[1]       c_cfg[2]       c_cfg[3]       c_cfg[4]       c_cfg[5]       c_cfg[6]   
+         0        5000  -39947.745043575764 46275.813540808296 46275.816946472769 46275.813649908938 8.2294729024889361e-05 9.6784594937591759e-05 5.5681549643767747e-06
+A100 JET graph replay
+       100        5000  -39820.611868202686 58803.544059458938 59110.780190514211 58769.256301725625 -98.112241439019414 13.350357994451908 -40.411398818021517
+Loop time of 1.45018 on 1 procs for 100 steps with 5000 atoms
+
+   Step        Atoms        PotEng        c_cfg[1]       c_cfg[2]       c_cfg[3]       c_cfg[4]       c_cfg[5]       c_cfg[6]   
+       100        5000  -39820.611868202686 58803.544059458938 59110.780190514211 58769.256301725625 -98.112241439019414 13.350357994451908 -40.411398818021517
+       400        5000  -39849.740423023701 56358.725570516661 54942.620816305134 54490.937055274735 208.58256937771407 31.256201125980439 -136.40675742671058
+Loop time of 4.29046 on 1 procs for 300 steps with 5000 atoms
+
+Performance: 3.021 ns/day, 7.945 hours/ns, 69.923 timesteps/s, 349.613 katom-step/s
+99.7% CPU use with 1 MPI tasks x 1 OpenMP threads
+
+MPI task timing breakdown:
+Section |  min time  |  avg time  |  max time  |%varavg| %total
+---------------------------------------------------------------
+Pair    | 4.2311     | 4.2311     | 4.2311     |   0.0 | 98.62
+Neigh   | 0.0019324  | 0.0019324  | 0.0019324  |   0.0 |  0.05
+Comm    | 0.031105   | 0.031105   | 0.031105   |   0.0 |  0.72
+Output  | 4.0912e-05 | 4.0912e-05 | 4.0912e-05 |   0.0 |  0.00
+Modify  | 0.011396   | 0.011396   | 0.011396   |   0.0 |  0.27
+Other   |            | 0.01488    |            |       |  0.35
+
+Nlocal:           5000 ave        5000 max        5000 min
+Histogram: 1 0 0 0 0 0 0 0 0 0
+Nghost:           7585 ave        7585 max        7585 min
+Histogram: 1 0 0 0 0 0 0 0 0 0
+Neighs:              0 ave           0 max           0 min
+Histogram: 1 0 0 0 0 0 0 0 0 0
+FullNghs:       496752 ave      496752 max      496752 min
+Histogram: 1 0 0 0 0 0 0 0 0 0
+
+Total # of neighbors = 496752
+Ave neighs/atom = 99.3504
+Neighbor list builds = 8
+Dangerous builds = 0
+  using 1 OpenMP thread(s) per MPI task
+Total wall time: 0:01:18
+[gn4:2760703] PMIX ERROR: NO-PERMISSIONS in file dstore_base.c at line 237
+[gn4:2760703] PMIX ERROR: NO-PERMISSIONS in file dstore_base.c at line 246

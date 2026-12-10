@@ -1,0 +1,417 @@
+{
+  "job_id": 745642,
+  "physical_gpu": "GPU-07c1309a-e739-4078-3c97-64e68faabc60",
+  "cluster_directory": "/home/wuzhihong/a100-jet-fp32-YLrXIT/sto5000-1p2-dec10/graph-nve-iC8vxJ",
+  "timing_original_check": {
+    "off": {
+      "labels": [
+        "off-r1",
+        "off-r2",
+        "off-r3"
+      ],
+      "ms": [
+        12.010833333333334,
+        12.049366666666666,
+        11.995866666666666
+      ],
+      "median_ms": 12.010833333333334
+    },
+    "graph": {
+      "labels": [
+        "graph-r1",
+        "graph-r2",
+        "graph-r3"
+      ],
+      "ms": [
+        11.937333333333333,
+        11.991066666666665,
+        12.013
+      ],
+      "median_ms": 11.991066666666665
+    },
+    "jet": {
+      "labels": [
+        "jet-r1",
+        "jet-r2",
+        "jet-r3"
+      ],
+      "ms": [
+        14.297433333333332,
+        14.301533333333333,
+        14.295399999999999
+      ],
+      "median_ms": 14.297433333333332
+    },
+    "jet_over_graph": [
+      1.197707472355635,
+      1.1926823301791336,
+      1.1899941729792725
+    ],
+    "median_jet_over_median_graph": 1.192340408971123,
+    "target_ms": 11.914527777777778
+  },
+  "timing_parallel_check": {
+    "off": {
+      "labels": [
+        "reference-off-1",
+        "reference-off-2",
+        "reference-off-3"
+      ],
+      "ms": [
+        12.001533333333333,
+        12.024933333333333,
+        12.0253
+      ],
+      "median_ms": 12.024933333333333
+    },
+    "parallel_check": {
+      "labels": [
+        "guard-off-1",
+        "guard-off-2",
+        "guard-off-3"
+      ],
+      "ms": [
+        11.896333333333333,
+        11.8793,
+        11.8912
+      ],
+      "median_ms": 11.8912
+    },
+    "parallel_check_graph": {
+      "labels": [
+        "guard-graph-1",
+        "guard-graph-2",
+        "guard-graph-3"
+      ],
+      "ms": [
+        11.8027,
+        11.804766666666668,
+        11.8292
+      ],
+      "median_ms": 11.804766666666668
+    },
+    "jet": {
+      "labels": [
+        "guard-jet-1",
+        "guard-jet-2",
+        "guard-jet-3"
+      ],
+      "ms": [
+        14.305499999999999,
+        14.289166666666667,
+        14.284266666666669
+      ],
+      "median_ms": 14.289166666666667
+    },
+    "jet_over_graph": [
+      1.212053174273683,
+      1.210457357621074,
+      1.2075429163989677
+    ],
+    "median_jet_over_median_graph": 1.210457357621074,
+    "target_ms": 11.90763888888889
+  },
+  "same_coordinates": {
+    "audit-1": [
+      {
+        "step": 2,
+        "topology_generation": 1,
+        "energy_eV_atom": 4.093260213267058e-09,
+        "force_max_eV_A": 2.582647114024797e-06,
+        "force_rms_eV_A": 3.699340977712878e-07,
+        "pressure_bar": [
+          0.0010376482823630795,
+          3.494572592899203e-05,
+          0.00025856353022390977,
+          8.759712522132812e-05,
+          0.00016077885624024568,
+          2.9701304981609444e-05
+        ],
+        "velocity_error_A_ps": 1.7763568394002505e-15,
+        "position_error_A": 3.552713678800501e-15
+      },
+      {
+        "step": 31,
+        "topology_generation": 3,
+        "energy_eV_atom": 6.194831803441048e-09,
+        "force_max_eV_A": 2.36030202482862e-06,
+        "force_rms_eV_A": 3.756466854448376e-07,
+        "pressure_bar": [
+          0.002164159952371847,
+          0.0005029632593505085,
+          0.0018973142141476274,
+          0.00014217241169944828,
+          7.269254080188858e-05,
+          9.923953595247781e-05
+        ],
+        "velocity_error_A_ps": 1.7763568394002505e-15,
+        "position_error_A": 6.938893903907228e-18
+      },
+      {
+        "step": 106,
+        "topology_generation": 9,
+        "energy_eV_atom": 4.993457696400583e-09,
+        "force_max_eV_A": 2.0464158396737986e-06,
+        "force_rms_eV_A": 3.598562174799579e-07,
+        "pressure_bar": [
+          0.00021690555149689317,
+          0.00045549725473392755,
+          0.00020444728579604998,
+          0.00020488725219536263,
+          0.00013488673760875258,
+          0.00010612759591310805
+        ],
+        "velocity_error_A_ps": 1.7763568394002505e-15,
+        "position_error_A": 8.881784197001252e-16
+      },
+      {
+        "step": 217,
+        "topology_generation": 18,
+        "energy_eV_atom": 2.418069925624877e-09,
+        "force_max_eV_A": 2.2229741945267723e-06,
+        "force_rms_eV_A": 3.6803494998794535e-07,
+        "pressure_bar": [
+          0.0012204695449327119,
+          0.0022602257668040693,
+          0.0015541765969828703,
+          5.514303317966096e-05,
+          0.00010105727507436768,
+          0.00012548033791404123
+        ],
+        "velocity_error_A_ps": 1.7763568394002505e-15,
+        "position_error_A": 1.734723475976807e-18
+      },
+      {
+        "step": 359,
+        "topology_generation": 29,
+        "energy_eV_atom": 7.873764843679965e-10,
+        "force_max_eV_A": 2.592915863908196e-06,
+        "force_rms_eV_A": 3.748674590448623e-07,
+        "pressure_bar": [
+          6.613045115955174e-06,
+          0.0007676264722249471,
+          5.3927906265016645e-05,
+          0.00011864703785136044,
+          9.146553939842761e-05,
+          7.644177502186267e-05
+        ],
+        "velocity_error_A_ps": 1.7763568394002505e-15,
+        "position_error_A": 3.469446951953614e-18
+      }
+    ],
+    "audit-guard": [
+      {
+        "step": 2,
+        "topology_generation": 1,
+        "energy_eV_atom": 2.542728907428682e-10,
+        "force_max_eV_A": 2.48396738359441e-06,
+        "force_rms_eV_A": 3.7822436281471504e-07,
+        "pressure_bar": [
+          0.0018408178075333126,
+          0.0006831278224126436,
+          0.0009755129867698997,
+          0.00014960620128112723,
+          0.00013363196481019912,
+          0.00011386457374632647
+        ],
+        "velocity_error_A_ps": 1.7763568394002505e-15,
+        "position_error_A": 1.734723475976807e-18
+      },
+      {
+        "step": 31,
+        "topology_generation": 3,
+        "energy_eV_atom": 6.537046283483505e-09,
+        "force_max_eV_A": 2.2856584761532517e-06,
+        "force_rms_eV_A": 3.7331056834287205e-07,
+        "pressure_bar": [
+          0.0013657146191690117,
+          0.0015656335235689767,
+          0.0020976461019017734,
+          7.011884101615351e-05,
+          0.00018481413931414892,
+          6.835373927138733e-05
+        ],
+        "velocity_error_A_ps": 1.7763568394002505e-15,
+        "position_error_A": 4.440892098500626e-16
+      },
+      {
+        "step": 106,
+        "topology_generation": 9,
+        "energy_eV_atom": 2.15101899811998e-09,
+        "force_max_eV_A": 2.413440688187052e-06,
+        "force_rms_eV_A": 3.58704027999591e-07,
+        "pressure_bar": [
+          0.0009398048423463479,
+          0.0008891375837265514,
+          0.00022112092119641602,
+          3.870691743657062e-05,
+          0.00011528810449945581,
+          0.00011809421994968261
+        ],
+        "velocity_error_A_ps": 1.7763568394002505e-15,
+        "position_error_A": 1.7763568394002505e-15
+      },
+      {
+        "step": 217,
+        "topology_generation": 18,
+        "energy_eV_atom": 1.4227014617063106e-09,
+        "force_max_eV_A": 3.158278599896258e-06,
+        "force_rms_eV_A": 3.781809784674979e-07,
+        "pressure_bar": [
+          0.0009663123200880364,
+          0.0005255276337265968,
+          8.676340075908229e-05,
+          2.885369612215527e-05,
+          4.7674638906869404e-05,
+          0.00015472061706134355
+        ],
+        "velocity_error_A_ps": 1.7763568394002505e-15,
+        "position_error_A": 3.552713678800501e-15
+      },
+      {
+        "step": 359,
+        "topology_generation": 29,
+        "energy_eV_atom": 1.3711280189454556e-09,
+        "force_max_eV_A": 2.707405563129317e-06,
+        "force_rms_eV_A": 3.654413218659571e-07,
+        "pressure_bar": [
+          0.0005063110293122008,
+          0.00012360643449937925,
+          0.00044092973257647827,
+          0.00010094053050124785,
+          6.192983775576977e-06,
+          6.308370940644181e-05
+        ],
+        "velocity_error_A_ps": 1.7763568394002505e-15,
+        "position_error_A": 1.3877787807814457e-17
+      }
+    ],
+    "jet-check-fixed": [
+      {
+        "step": 2,
+        "energy_eV_atom": 5.702893322450109e-07,
+        "force_max_eV_A": 2.5282084033420582e-05,
+        "force_rms_eV_A": 5.357037788270437e-06,
+        "pressure_bar": [
+          0.846321713506768,
+          0.862042832224688,
+          0.8362902082953951,
+          0.001684820336129822,
+          0.0023341798967100313,
+          0.0023005615224686235
+        ]
+      },
+      {
+        "step": 31,
+        "energy_eV_atom": 6.607935778447427e-07,
+        "force_max_eV_A": 2.7439891038150144e-05,
+        "force_rms_eV_A": 6.9128061032380196e-06,
+        "pressure_bar": [
+          0.3509166998701403,
+          0.32159309904818656,
+          0.3201595166246989,
+          0.0023187682600749326,
+          0.0010391964738998283,
+          0.0025990251577745482
+        ]
+      },
+      {
+        "step": 106,
+        "energy_eV_atom": 7.07368586154189e-07,
+        "force_max_eV_A": 2.8879673217296897e-05,
+        "force_rms_eV_A": 6.9790866793967226e-06,
+        "pressure_bar": [
+          0.28229009923234116,
+          0.3324899644285324,
+          0.2906057178188348,
+          0.003341081456142092,
+          0.0004033167081196609,
+          0.001466530838186486
+        ]
+      },
+      {
+        "step": 217,
+        "energy_eV_atom": 7.056958143948578e-07,
+        "force_max_eV_A": 2.841284870089278e-05,
+        "force_rms_eV_A": 6.836589146285643e-06,
+        "pressure_bar": [
+          0.3292609348645783,
+          0.3077258651392185,
+          0.3318645435938379,
+          0.004299426099763082,
+          0.0026577193970069857,
+          0.0025499138110376407
+        ]
+      },
+      {
+        "step": 359,
+        "energy_eV_atom": 6.990860914811492e-07,
+        "force_max_eV_A": 2.611555744580496e-05,
+        "force_rms_eV_A": 6.711459531025351e-06,
+        "pressure_bar": [
+          0.287910993276455,
+          0.3162766054883832,
+          0.311861713998951,
+          0.001520946173855009,
+          0.0042299543934376516,
+          0.0016869320636061502
+        ]
+      }
+    ]
+  },
+  "profile": {
+    "prof-graph": {
+      "topology_check_ms": 0.1811944375,
+      "r1_fwd_ms": 1.9034114375000002,
+      "r1_bwd_ms": 3.5285792500000004,
+      "gap_ms": 1.0865893125,
+      "device_span_ms": 12.1887155,
+      "steps": 16,
+      "graph_launches": 14,
+      "kernels": 897
+    },
+    "prof-guard": {
+      "topology_check_ms": 0.028094625,
+      "r1_fwd_ms": 1.89880925,
+      "r1_bwd_ms": 3.536338875,
+      "gap_ms": 1.1188253125,
+      "device_span_ms": 12.080804375,
+      "steps": 16,
+      "graph_launches": 14,
+      "kernels": 897
+    },
+    "prof-jet": {
+      "topology_check_ms": null,
+      "r1_fwd_ms": 2.6152497500000007,
+      "r1_bwd_ms": 3.5631359375000002,
+      "gap_ms": 1.5914899375,
+      "device_span_ms": 15.675122375,
+      "steps": 16,
+      "graph_launches": 32,
+      "kernels": 7696
+    },
+    "prof-off": {
+      "topology_check_ms": 0.1811944375,
+      "r1_fwd_ms": 1.8995754375,
+      "r1_bwd_ms": 3.5486955000000004,
+      "gap_ms": 1.0827601875,
+      "device_span_ms": 12.2574579375,
+      "steps": 16,
+      "graph_launches": 0,
+      "kernels": 981
+    }
+  },
+  "sha256": {
+    "/home/wuzhihong/a100-jet-fp32-YLrXIT/sto5000-1p2-dec10/order.cubin": "2a10a0b583c47f02a3a1b5ef5f5b04db2b3920288e108a626aed0c3f84fc4576",
+    "/home/wuzhihong/a100-jet-fp32-YLrXIT/sto5000-1p2-dec10/r0recv.cube.cubin": "7980b25db85a7ba061a3b9291643e2027304ea39ea6bf92cdcd35ffd8680e21e",
+    "/home/wuzhihong/a100-jet-fp32-YLrXIT/xlmods-om/m1-upstream.cubin": "537bf619357f17d40cbc6e6485dfeb6cfe7c36b5da8f2cbc8bd4c94a420eb499",
+    "/home/wuzhihong/a100-jet-fp32-YLrXIT/xlmods-om/m0-upstream.cubin": "22407a2664ff8cb48342221a3624ca412a884cafa1e119fc50f1dcd171a49f21",
+    "/home/wuzhihong/a100-jet-fp32-YLrXIT/sto5000-1p2-dec10/omat-320.json": "d4d68872f6775cc8ca526c9e6223e99222b16c7ca320a69445a2fe7535bd7b85",
+    "/home/wuzhihong/a100-jet-fp32-YLrXIT/models/om-jet.pt": "6525fcb2bf557c0b9ea280999d244e0414995e535d9527c9d6891df129686a72",
+    "/home/wuzhihong/a100-jet-fp32-YLrXIT/sto5000-1p2-dec10/lmp-sample": "048eaa7bcfad0131334ee3f15cbdeb4fb3e75fc9d10513a3cdc702baabaa8cc8",
+    "/home/wuzhihong/a100-jet-fp32-YLrXIT/sto5000-1p2-dec10/graph-nve-iC8vxJ/lmp-graph": "d4d7276a94c2dab1ab9408b81d297e1e8152bf8c042121e43da421e314885155",
+    "/home/wuzhihong/a100-jet-fp32-YLrXIT/sto5000-1p2-dec10/graph-nve-iC8vxJ/lmp-guard": "8d6256a446c6f197158db5797416d820103d9799c3375e04a372f2b0533087ef",
+    "/home/wuzhihong/a100-jet-fp32-YLrXIT/sto5000-1p2-dec10/lmp-jet-sample": "79ddb365a36fa9c0bd7bdb2461e736925aeb0590a92c2caa3916fffd902c5608",
+    "/home/wuzhihong/md-transfer-5090-yTa87l/checkout/paper/benchmarks/lammps/inputs/sto5000.data": "4b0d68599ec632d66b6acb78a0f7dcc753958c2074088d2e0f9fdc821ef4deb1"
+  }
+}

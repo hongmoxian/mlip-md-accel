@@ -1,0 +1,42 @@
+{
+  "prof-graph": {
+    "topology_check_ms": 0.1811944375,
+    "r1_fwd_ms": 1.9034114375000002,
+    "r1_bwd_ms": 3.5285792500000004,
+    "gap_ms": 1.0865893125,
+    "device_span_ms": 12.1887155,
+    "steps": 16,
+    "graph_launches": 14,
+    "kernels": 897
+  },
+  "prof-guard": {
+    "topology_check_ms": 0.028094625,
+    "r1_fwd_ms": 1.89880925,
+    "r1_bwd_ms": 3.536338875,
+    "gap_ms": 1.1188253125,
+    "device_span_ms": 12.080804375,
+    "steps": 16,
+    "graph_launches": 14,
+    "kernels": 897
+  },
+  "prof-jet": {
+    "topology_check_ms": null,
+    "r1_fwd_ms": 2.6152497500000007,
+    "r1_bwd_ms": 3.5631359375000002,
+    "gap_ms": 1.5914899375,
+    "device_span_ms": 15.675122375,
+    "steps": 16,
+    "graph_launches": 32,
+    "kernels": 7696
+  },
+  "prof-off": {
+    "topology_check_ms": 0.1811944375,
+    "r1_fwd_ms": 1.8995754375,
+    "r1_bwd_ms": 3.5486955000000004,
+    "gap_ms": 1.0827601875,
+    "device_span_ms": 12.2574579375,
+    "steps": 16,
+    "graph_launches": 0,
+    "kernels": 981
+  }
+}

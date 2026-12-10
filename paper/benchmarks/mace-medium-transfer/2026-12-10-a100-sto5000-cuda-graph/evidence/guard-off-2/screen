@@ -1,0 +1,94 @@
+LAMMPS (30 Sep 2026 - Update 1)
+Global-only ave/time sampler active
+GRAPH_STATS captures=0 replays=0 topology_builds=33 integrated=0
+KOKKOS mode with Kokkos version 5.2.1 is enabled
+  using double precision
+  using view layout = legacy
+  will use up to 1 GPU(s) per node
+  using 1 OpenMP thread(s) per MPI task
+Reading data file ...
+  orthogonal box = (0 0 0) to (39.05 39.05 39.05)
+  1 by 1 by 1 MPI processor grid
+  reading atoms ...
+  5000 atoms
+  reading velocities ...
+  5000 velocities
+  read_data CPU = 0.046 seconds
+Loading MACEKokkos model from '/home/wuzhihong/a100-jet-fp32-YLrXIT/sto5000-1p2-dec10/omat-320.json' ... success
+Symmetrix streamed_edges requested='direct' resolved='direct'
+Activated Execution JIT device artifact 'jit-r1-gen19-f32-6fdf3e63624a0e45'
+Activated Execution M0 device artifact 'jit-m0-gen19-f32-3ab9a8681d9a9920-c128-chunk32-r2-sm_80' with schedule 'chunk32'
+Activated Execution R0 device artifact 'generated-r0-gen19-cuda-f32-2c3988e6f694dc04779b20fc316ff529168e9fa80b20afcc9de58249c8d65df5'
+Symmetrix execution profile='speed'
+  mapping LAMMPS type 1 (Sr) to MACEKokkos type 2
+  mapping LAMMPS type 2 (Ti) to MACEKokkos type 1
+  mapping LAMMPS type 3 (O) to MACEKokkos type 0
+
+CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE
+
+Your simulation uses code contributions which should be cited:
+- KOKKOS package: https://doi.org/10.1145/3731599.3767498
+The log file lists these citations in BibTeX format.
+
+CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE-CITE
+
+Neighbor list info ...
+  update: every = 1 steps, delay = 0 steps, check = yes
+  max neighbors/atom: 2000, page size: 100000
+  master list distance cutoff = 6.5
+  ghost atom cutoff = 6.5
+  binsize = 6.5, bins = 7 7 7
+  1 neighbor lists, perpetual/occasional/extra = 1 0 0
+  (1) pair symmetrix/mace/float32/kk, perpetual
+      attributes: full, newton on, kokkos_device
+      pair build: full/bin/kk/device
+      stencil: full/bin/3d
+      bin: kk/device
+Setting up Verlet run ...
+  Unit style    : metal
+  Current step  : 0
+  Time step     : 0.0005
+NATIVE54_XL inner buffer 0.15 A, 370000 directed edges
+NATIVE54_XL packed force/virial route
+MLIP_PAPER_SPEED plan=mh0-direct-speed harmonic=y-only-direct-v1 R0=generated R0loader=device_module R0launch=4 R1f=1 R1r=1 M1f=1 M1r=1 M0=device_module M0f=1 M0r=1
+MLIP_PAPER_MODULES R0=/home/wuzhihong/a100-jet-fp32-YLrXIT/sto5000-1p2-dec10/r0recv.cube.cubin R1=/home/wuzhihong/a100-jet-fp32-YLrXIT/sto5000-1p2-dec10/order.cubin M1=/home/wuzhihong/a100-jet-fp32-YLrXIT/xlmods-om/m1-upstream.cubin M0=/home/wuzhihong/a100-jet-fp32-YLrXIT/xlmods-om/m0-upstream.cubin
+Per MPI rank memory allocation (min/avg/max) = 3.43 | 3.43 | 3.43 Mbytes
+   Step        Atoms        PotEng        c_cfg[1]       c_cfg[2]       c_cfg[3]       c_cfg[4]       c_cfg[5]       c_cfg[6]   
+         0        5000  -39947.750330703544 46273.938109059061 46273.937368956977 46273.934244043136 -4.6806105061990925e-05 2.2369581125510789e-05 3.7254731658143976e-05
+       100        5000  -39820.615206952149 58803.250491506231 59110.493225808605 58768.977968206877 -98.109588764571839 13.351991452399821 -40.412157523257527
+Loop time of 1.23606 on 1 procs for 100 steps with 5000 atoms
+
+   Step        Atoms        PotEng        c_cfg[1]       c_cfg[2]       c_cfg[3]       c_cfg[4]       c_cfg[5]       c_cfg[6]   
+       100        5000  -39820.615206952149 58803.250491506231 59110.493225808605 58768.977968206877 -98.109588764571839 13.351991452399821 -40.412157523257527
+       400        5000  -39849.743984043693 56358.398405095737 54942.311993649244 54490.635145815628 208.57914603290274 31.260687326326348 -136.40563371412802
+Loop time of 3.56379 on 1 procs for 300 steps with 5000 atoms
+
+Performance: 3.637 ns/day, 6.600 hours/ns, 84.180 timesteps/s, 420.901 katom-step/s
+99.3% CPU use with 1 MPI tasks x 1 OpenMP threads
+
+MPI task timing breakdown:
+Section |  min time  |  avg time  |  max time  |%varavg| %total
+---------------------------------------------------------------
+Pair    | 3.529      | 3.529      | 3.529      |   0.0 | 99.03
+Neigh   | 0.0016754  | 0.0016754  | 0.0016754  |   0.0 |  0.05
+Comm    | 0.01703    | 0.01703    | 0.01703    |   0.0 |  0.48
+Output  | 2.7056e-05 | 2.7056e-05 | 2.7056e-05 |   0.0 |  0.00
+Modify  | 0.0040021  | 0.0040021  | 0.0040021  |   0.0 |  0.11
+Other   |            | 0.012      |            |       |  0.34
+
+Nlocal:           5000 ave        5000 max        5000 min
+Histogram: 1 0 0 0 0 0 0 0 0 0
+Nghost:           7585 ave        7585 max        7585 min
+Histogram: 1 0 0 0 0 0 0 0 0 0
+Neighs:              0 ave           0 max           0 min
+Histogram: 1 0 0 0 0 0 0 0 0 0
+FullNghs:       496750 ave      496750 max      496750 min
+Histogram: 1 0 0 0 0 0 0 0 0 0
+
+Total # of neighbors = 496750
+Ave neighs/atom = 99.35
+Neighbor list builds = 8
+Dangerous builds = 0
+MLIP flat-edge geometry total: 33 builds, 368 coordinate refreshes
+  using 1 OpenMP thread(s) per MPI task
+Total wall time: 0:00:09

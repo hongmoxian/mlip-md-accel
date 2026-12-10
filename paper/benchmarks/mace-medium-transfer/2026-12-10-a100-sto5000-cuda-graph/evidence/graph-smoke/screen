@@ -1,0 +1,6 @@
+LAMMPS (30 Sep 2026 - Update 1)
+Global-only ave/time sampler active
+Exception: cudaDeviceSynchronize() error( cudaErrorStreamCaptureUnsupported): operation not permitted when stream is capturing /home/wuzhihong/a100-jet-fp32-YLrXIT/xl-lammps/lib/kokkos/core/src/Cuda/Kokkos_Cuda_Instance.cpp:143
+LAMMPS encountered another error while reporting an error: cudaFreeHost(Kokkos::Impl::CudaInternal::constantMemHostStagingPerDevice [cuda_device]) error( cudaErrorStreamCaptureUnsupported): operation not permitted when stream is capturing /home/wuzhihong/a100-jet-fp32-YLrXIT/xl-lammps/lib/kokkos/core/src/Cuda/Kokkos_Cuda_Instance.cpp:565
+terminate called after throwing an instance of 'std::runtime_error'
+  what():  cudaDeviceSynchronize() error( cudaErrorStreamCaptureUnsupported): operation not permitted when stream is capturing /home/wuzhihong/a100-jet-fp32-YLrXIT/xl-lammps/lib/kokkos/core/src/Cuda/Kokkos_Cuda_Instance.cpp:143

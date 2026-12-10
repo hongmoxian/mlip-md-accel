@@ -1,0 +1,6 @@
+evidence/** -text -whitespace
+licenses/** -text -whitespace
+.gitattributes text eol=lf
+README.md text eol=lf
+import-manifest.json text eol=lf
+export-gpu-traces.py text eol=lf

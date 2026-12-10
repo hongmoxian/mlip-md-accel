@@ -1,0 +1,44 @@
+Experiment 745642, gn4, one physical A100, FP32 OMAT-0 Medium on 5,000-atom SrTiO3.
+The job used the December 10 320-point XL reconstruction in sto5000-1p2-dec10.
+All inputs use the original static SrTiO3 system with its moving velocities, 0.5 fs integration,
+0.5 A LAMMPS neighbor skin and per-step pair-energy and six configurational-pressure sampling.
+XL uses a 0.15 A internal topology buffer. JET uses its exported model and fused kernels.
+The JET runner requests torch.compile. The installed torch/e3nn pair triggers its built-in
+Dynamo compatibility fallback, followed by successful CUDA Graph capture and replay.
+
+results.json contains timings, per-frame numerical differences, physical GPU UUID,
+SHA-256 hashes of input artifacts, and Nsight Systems measurements. Timing is elapsed
+300-step LAMMPS Loop time divided by 300, after 100 warm-up steps, with profiling disabled.
+Graph-only timing and the subsequent four-way comparison are separately recorded.
+Graph replay uses the current step's final NVE kick followed by the next initial kick and drift.
+The per-step ave/time sampler reads only global PE and configurational pressure. Output, run
+boundaries and rebuilds use the regular LAMMPS route as needed. LAMMPS forward ghost updates
+and both rebuild decisions stay outside capture. The pair writes forces to the local owner,
+so the single-rank reverse ghost exchange carries no force contribution on replay steps.
+The graph path in this prototype is specific to the indicated single-rank fixed-cell input.
+
+On server-wu, extract the archive into a new child directory of
+/home/wuzhihong/a100-jet-fp32-YLrXIT/sto5000-1p2-dec10.
+The exported weights, cubins, baseline binaries and static libraries remain in that parent
+project. Use bash -l rebuild.sh in the extracted directory to link against the original
+objects. Within one gn4 A100 allocation, run the following sequentially from that directory,
+using fresh output directory names each time.
+
+bash -l test.sh off raw-off
+bash -l test.sh graph raw-graph
+STO_GRAPH=guard-only bash -l test-guard.sh off parallel-off
+bash -l test-guard.sh graph parallel-graph
+bash -l test.sh jet jet-run
+
+To check new frames against the original 320-point binary, run
+STO_GRAPH_AUDIT=1 bash -l test-guard.sh graph new-audit
+python3 validate.py new-audit
+Five actual replay steps are saved with their pre-integration coordinates and forces.
+Those forces and the seven pre-integration observables are independently reevaluated on
+the same coordinates. Post-integration positions and velocities are checked against the
+NVE formula. The audit run is excluded from all timings.
+
+The independent profiles use 16 steps after warm-up. In profile-results.json, gap_ms is the
+sum of uncovered intervals between CUDA kernels, memcpys and memsets, inside the first-to-last
+GPU event window divided by 16. JET reverse includes the second-layer vector-gradient epilogue.
+Graph/capture/replay counters in run logs include setup and warm-up.

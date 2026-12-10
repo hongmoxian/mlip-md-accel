@@ -1,0 +1,23 @@
+units metal
+atom_style atomic
+atom_modify map array
+boundary p p p
+newton on
+read_data "/home/wuzhihong/md-transfer-5090-yTa87l/checkout/paper/benchmarks/lammps/inputs/sto5000.data"
+pair_style symmetrix/mace/float32/kk no_domain_decomposition streamed_edges direct profile speed jit_device_artifact "/home/wuzhihong/a100-jet-fp32-YLrXIT/sto5000-1p2-dec10/order.cubin" jit_device_blocks_per_compute_unit 8 jit_r0_device_artifact "/home/wuzhihong/a100-jet-fp32-YLrXIT/sto5000-1p2-dec10/r0recv.cube.cubin" jit_r0_device_blocks_per_compute_unit 3 jit_r0_device_schedule receiver-edge16 paper_speed_m1 "/home/wuzhihong/a100-jet-fp32-YLrXIT/xlmods-om/m1-upstream.cubin" jit_m0_device_artifact "/home/wuzhihong/a100-jet-fp32-YLrXIT/xlmods-om/m0-upstream.cubin" jit_m0_device_blocks_per_compute_unit 2 jit_m0_device_schedule chunk32
+pair_coeff * * "/home/wuzhihong/a100-jet-fp32-YLrXIT/sto5000-1p2-dec10/omat-320.json" Sr Ti O
+neighbor 0.5 bin
+neigh_modify every 1 delay 0 check yes
+timestep 0.0005
+velocity all scale 300.0
+fix integrate all nve/kk
+compute cfg all pressure NULL pair
+fix sample all ave/time 1 1 1 c_thermo_pe c_cfg[1] c_cfg[2] c_cfg[3] c_cfg[4] c_cfg[5] c_cfg[6]
+thermo_style custom step atoms pe c_cfg[1] c_cfg[2] c_cfg[3] c_cfg[4] c_cfg[5] c_cfg[6]
+thermo_modify norm no format float %.17g
+thermo 1000000
+run 100 post no
+print "start" file steady-start.mark screen no
+run 16 pre no post yes
+print "stop" file steady-stop.mark screen no
+clear
