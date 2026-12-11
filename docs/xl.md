@@ -216,3 +216,98 @@ conservative-md --framework mace --model compact.json --xl-artifacts xl-kernels 
 ```
 
 The driver uses the Kokkos neighbor builder, XL's compact radial representation, and the adapted message kernels. Both compiled kernel families must match the compact export. The benchmark uses the upstream M0 operator explicitly for pure Cu. Table S3A times the kernels with the ASE integrator; Table S3B times the combined fixed-cell driver. The [benchmark guide](../paper/README.md) identifies the measurements used for each comparison.
+## Unified Medium qualification before CUDA Graph replay
+
+The `codex/unified-medium` implementation collects the Medium kernel changes
+and the pre-745642 runtime changes behind independent controls. The
+[unified Medium report](unified-medium.md) records the completed non-Graph
+selection and the subsequent optional pair-force Graph layer.
+It targets single-rank, orthogonal, fully periodic NVE. Existing FP64/NPT routes
+remain separate until the final cross-case qualification.
+
+The source base is Symmetrix-XL 0.2.0 at
+`95b1f33aaa7c8c918723ca475033ddd41939adef`, LAMMPS at
+`098ffdefa525cabc82272925de02e9884f58c657`, and this project's Medium generators.
+Apply these project patches, in order, to a fresh XL checkout:
+
+```bash
+patch_dir="$PWD/lammps/patches"
+for patch in paper-speed flat-edge-geometry xl-inner-observables xl-medium-local-fp32 xl-spline-rows; do
+  git -C "$XL" apply "$patch_dir/$patch.patch"
+done
+bash lammps/build.sh "$XL" "$LAMMPS" "$BASE_OUTPUT" sm80
+```
+
+Use the configured directory containing `CMakeFiles/lmp.dir/link.txt` as
+`BASE_BUILD`. On an allocated compute node, build the unified native overrides
+and the independent module bundle:
+
+```bash
+python lammps/build_unified.py --build "$BASE_BUILD" --xl-source "$XL" \
+  --lammps-source "$LAMMPS" --output "$NATIVE_OUTPUT"
+python lammps/prepare.py --unified-medium --arch 80 --precision float32 \
+  --model "$COMPACT" --out "$MODULE_OUTPUT"
+```
+
+The native builder verifies the base source hashes, rebuilds its own pair,
+device-query, neighbor-preparation and sampler objects, then records the source,
+object, original archive, compiler, link command and executable hashes in
+`build.json`. The default build excludes Graph; `--graph` rebuilds its optional
+capture layer from the same pinned sources. Generated CUDA
+sources and cubins have per-artifact hashes in `unified.json`; the runner rejects
+model or module mismatches. Both dense and shared-row runs use the exact same
+row-aware cubins. Only `MLIP_XL_SPLINE_ROWS=off|auto` changes storage.
+
+The module bundle separates R0's one-pass forward and receiver-adjoint backward,
+R1's source-owned edgewarp8 schedule, its L2 loads and register accumulation,
+R1's receiver-owned backward, and its forward multiplication order. The
+receiver-owned R1 schedule uses shared receiver adjoints and atomic source
+updates; L2 loads are not another independent option on that schedule.
+
+Runtime controls default off in the qualification binary:
+
+| Control | Effect | Scope |
+|---|---|---|
+| `MLIP_REUSE_EV=1` | Reuse seven energy/virial device and host slots | Flat inner-edge tally path |
+| `MLIP_CACHE_DEVICE_PROPERTIES=1` | Cache device properties per host thread and CUDA device | CUDA environment queries |
+| `MLIP_PARALLEL_GUARD=1` | Parallelize the pairwise displacement safety check | Fixed-cell inner-edge path |
+| `MLIP_DEVICE_GRAPH=1` | Prepare neighbor indexing on the GPU | Local FP32 direct path with fixed-workspace mode disabled; this is **not CUDA Graph replay** |
+| `MLIP_LMP_FLAT_EDGE_REFRESH=1` | Cached inner edges and flat coordinate refresh | Fixed periodic cell, inner skin 0.15 Å |
+
+`ablate_unified.py` first evaluates every configuration on the same six frozen
+frames. The validation-only `MLIP_AUDIT_RERUN_SYNC` path marks newly read host
+coordinates before Kokkos atom migration; it runs only when reading snapshots,
+outside timed MD steps. The
+initial FP32 acceptance limits are maximum component force error 1e-4 eV/Å,
+energy error 1e-7 eV/atom and configurational pressure error 0.03 bar against the
+control. A failure prevents that experiment's throughput measurements.
+
+```bash
+python lammps/ablate_unified.py --lmp "$NATIVE_OUTPUT/lmp-unified" \
+  --model "$COMPACT" --modules "$MODULE_OUTPUT" \
+  --data paper/benchmarks/lammps/inputs/sto5000.data \
+  --symbols 'Sr Ti O' --atoms 5000 --output "$RESULT_OUTPUT"
+```
+
+Each timing window uses a fresh process, 100 warmup steps and 300 measured
+steps. Three rounds shuffle configuration order reproducibly. Complete-step
+and Pair times, selected modules, neighbor rebuild counters and row savings
+are preserved. Audit dumps and memory sampling are excluded from throughput
+windows. `--only` restricts the matrix while retaining its control. A separate
+`--spline-points` experiment changes only the radial grid; `--audit-reference`
+can compare it against saved full-grid frames. Grid approximation must be
+reported separately from exact-storage sharing and kernel scheduling.
+
+For a screening run, `--windows-per-process 3 --rounds 1` reduces initialization
+cost; these are three windows from one process, not three independent runs.
+Add `--reset-between-windows` to restore both coordinates and velocities before
+each warmup. Final comparisons should run serially without concurrent profiling
+and report the spread as well as the median. `--qualification` reuses passed
+numerical audits only when the binary, model, data, module bundle and complete
+configuration match. `--resume` checks those inputs and the GPU before reusing
+completed records.
+
+`profile_unified.py` collects a separate Nsight Systems trace. Its memory metric
+is the peak of live CUDA device/array/static allocations, excluding CUDA context
+and driver overhead; it is not directly comparable with an NVML process-memory
+peak. The trace also checks both runtime and driver API tables for Graph replay.

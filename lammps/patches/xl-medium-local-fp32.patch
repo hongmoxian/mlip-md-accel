@@ -1,0 +1,49 @@
+--- a/pair_symmetrix/pair_symmetrix_mace_kokkos.cpp
++++ b/pair_symmetrix/pair_symmetrix_mace_kokkos.cpp
+@@ -498,16 +498,17 @@
+       "pair_style symmetrix/mace/kk M0/R0 device artifacts require "
+       "jit_device_artifact");
+   if (!paper_speed_m1.empty()) {
+-    if (!std::is_same_v<Precision,double> || !std::is_same_v<DeviceType,LMPDeviceType> ||
++    if (!std::is_same_v<DeviceType,LMPDeviceType> ||
+         mode != "no_domain_decomposition" || comm->nprocs != 1 || streamed_edges != "direct" ||
+         execution_profile != "speed" || !debug_execution_plan.empty() || allow_fixed_workspace ||
+         jit_device_artifact.empty() || jit_r0_device_artifact.empty() ||
+-        jit_device_blocks_per_compute_unit != 8 || jit_r0_device_blocks_per_compute_unit != 4 ||
++        jit_device_blocks_per_compute_unit != 8 ||
++        jit_r0_device_blocks_per_compute_unit != (std::is_same_v<Precision,float> ? 3 : 4) ||
+         jit_r0_device_schedule != "receiver-edge16" ||
+         (!jit_m0_device_artifact.empty() &&
+          (jit_m0_device_schedule != "chunk32" || jit_m0_device_blocks_per_compute_unit != 2)))
+-      error->all(FLERR, "paper_speed_m1 requires single-rank FP64 device direct/speed, R1 at 8, "
+-                        "receiver-edge16 R0 at 4 and, if supplied, chunk32 M0 at 2 blocks/SM");
++      error->all(FLERR, "paper_speed_m1 requires single-rank device direct/speed, R1 at 8, "
++                        "receiver-edge16 R0 at the generated block count and, if supplied, chunk32 M0 at 2 blocks/SM");
+   }
+   if (has_operator_artifact && execution_profile != "capacity" && paper_speed_m1.empty())
+     error->all(
+@@ -746,6 +747,13 @@
+     if (!paper_speed_m1.empty()) {
+       mace->load_m1_device_module(paper_speed_m1, "chunk32", 2);
+       mace->set_kernel_launch_policy("static");
++      if constexpr (std::is_same_v<Precision,float>) {
++        // FP32 direct harmonics consume normalized float directions and double radii.
++        mace->set_m1_polynomial_policy("recompute");
++        mace->m1_polynomial_policy_pinned = true;
++        mace->set_edge_geometry_policy("unit-f32-radius-f64-v1");
++        mace->edge_geometry_policy_pinned = true;
++      }
+       mace->harmonic_storage_policy_pinned = true;
+       mace->set_harmonic_storage_policy("y-only-direct-v1");
+     }
+@@ -1246,8 +1254,8 @@
+   if (mlip_flat_geometry &&
+       (!stable_execution || domain->dimension != 3 || domain->triclinic ||
+        !domain->xperiodic || !domain->yperiodic || !domain->zperiodic ||
+-       execution_space != Device || !std::is_same_v<Precision, double>))
+-    error->all(FLERR, "MLIP flat-edge geometry requires 3D orthogonal fully periodic device FP64 direct evaluation");
++       execution_space != Device))
++    error->all(FLERR, "MLIP flat-edge geometry requires 3D orthogonal fully periodic device direct evaluation");
+   if (mlip_flat_geometry) {
+     const std::array<double,3> lengths = {domain->xprd, domain->yprd, domain->zprd};
+     if (mlip_flat_builds && mlip_flat_box_lengths != lengths)

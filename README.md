@@ -8,8 +8,51 @@ GPU message kernels and neighbor-list reuse for molecular dynamics with pretrain
 |---|---|---|---|
 | 5+4 | Original MACE `.model` checkpoint | [`pair_style ase54`](lammps/native_mace_gpu/ase54/README.md) | `conservative-md --framework mace --model "$checkpoint"` |
 | 5+4 + Symmetrix-XL 0.2.0 | Compact JSON and CUDA modules prepared for the checkpoint and target GPU | [`pair_style symmetrix/mace/kk`](docs/xl.md) | `conservative-md --framework mace --model "$compact" --xl-artifacts "$modules"` |
+| Unified Medium development runtime | Compact JSON, unified modules and selected preset | [`unified.py`](docs/unified-medium.md#project-entry-point) | — |
 
 The 5+4 runtime selects kernels from the checkpoint's interaction layers and feature layout. MACE-MP-0 Small uses scalar second-layer messages. MACE-MP-0 Medium, MACE-OFF23 Medium and MACE-OMAT-0 Medium share the vector-message implementation. The radial calculation follows each checkpoint, including the eight Bessel functions in OFF23 and the element-pair distance transform in OMAT. OMAT also retains its density normalization and short-range repulsion.
+
+## Unified Medium project
+
+The `codex/unified-medium` development combines the selected R0/R1 kernels,
+exact XL row sharing, GPU neighbor preparation, parallel displacement checks
+and optional CUDA Graph replay. One native binary supports replay disabled,
+pair-force replay, and the restricted NVE integration extension. The current
+preset covers OFF23 water5184 and OMAT sto5000 on one A100 in FP32.
+
+Use `python lammps/unified.py build`, `prepare`, and `run` as the project entry
+points. After preparing the pinned XL/LAMMPS base described in the
+[build guide](docs/xl.md#unified-medium-qualification-before-cuda-graph-replay), the workflow is:
+
+```bash
+python lammps/unified.py build --build "$BASE_BUILD" --xl-source "$XL" \
+  --lammps-source "$LAMMPS" --output "$NATIVE_OUTPUT"
+python lammps/unified.py prepare --model "$COMPACT" --out "$MODULE_OUTPUT" \
+  --arch 80 --precision float32
+python lammps/unified.py run --lmp "$NATIVE_OUTPUT/lmp-unified" \
+  --model "$COMPACT" --modules "$MODULE_OUTPUT" --case sto5000 \
+  --replay off --output "$RUN_OUTPUT"
+```
+
+Choose `--replay off|pair|md` without changing the binary or module bundle.
+The default is `off`; the default preset fixes the selected kernel/runtime
+configuration. Build and run output directories must be new. The
+[module decisions, measurements and scope](docs/unified-medium.md) describe
+what is included in this development version.
+
+The separate 4,096-node comparisons use matched checkpoints and FP32 on one
+A100. Five independent runs give [1.3070x for OMAT sto5000](docs/unified-medium.md#point-matched-jet-qualification-job-745908)
+and [1.0851x for OFF23 water5184](docs/unified-medium.md#off23-follow-up-job-746035).
+The latest OFF23 follow-up retains direct A1 maps, cached reciprocal edge
+indices and H2 GEMM, with Pair Graph replay. The 1.2x target is met for OMAT
+only. The reports give the explicit experimental preset, build and preparation
+commands; the original 8,192-node preset remains the default.
+
+The optional [cross-topology Pair Graph experiment](docs/unified-medium.md#cross-topology-pair-graph-job-746057)
+reduces captures from 146 to 1 in a 100+1,000-step water run. Its median is
+8.89024 ms/step versus 8.97303 for the previous Pair Graph,
+but one paired run regresses and the predeclared consistency rule is not met.
+The capacity/replay path remains opt-in; the selected preset stays unchanged.
 
 ## Run the OFF23 water example in LAMMPS
 

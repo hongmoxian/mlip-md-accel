@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "arch": "sm_80",
+  "precision": "float32",
+  "scope": "OMAT-0 Medium, 5000-atom SrTiO3, single-rank fixed orthogonal periodic cell, NVE, 320 radial knots",
+  "status": "retained-performance-candidate",
+  "selection": "Job 745908 selected receiver R0/R1, GPU neighbor preparation and stable EV buffers; R1 forward reassociation remains off. Pair Graph replay is optional via --graph.",
+  "qualification": {
+    "job": "745908",
+    "same_grid_implementation_equivalence": "passed on six frozen replay frames",
+    "historical_320_vs_unified_320_pressure_max_bar": 0.0011327435495331883,
+    "graph_on_vs_off_pressure_max_bar": 0.0021048738271929324,
+    "reference_8192_model_sha256": "7c240c8334f13544f047a293758334e8fdcc7a7800582fd26ca3729d71f4d367",
+    "vs_8192_six_frames_pressure_max_bar": 0.6762705964210909,
+    "vs_8192_initial_pressure_max_bar": 1.736612059,
+    "interpolation_accuracy": "Recorded approximation; does not meet the 0.03 bar implementation-equivalence limit against 8192 points. No long NVE/NPT accuracy qualification.",
+    "evidence": "mlip-unified-evidence/regression-745908/results.json; pressure-reference-comparison.json"
+  },
+  "models": {
+    "d4d68872f6775cc8ca526c9e6223e99222b16c7ca320a69445a2fe7535bd7b85": {
+      "name": "MACE-OMAT-0 Medium, 320 radial knots",
+      "cases": ["sto5000"],
+      "skin": 0.5,
+      "data_sha256": {
+        "sto5000": "4b0d68599ec632d66b6acb78a0f7dcc753958c2074088d2e0f9fdc821ef4deb1"
+      },
+      "configuration": {
+        "r0": "r0-receiver",
+        "r1": "r1-receiver",
+        "rows": "auto",
+        "reuse": 1,
+        "cache": 1,
+        "guard": 1,
+        "flat": 1,
+        "device_neighbors": 1,
+        "profile": "speed",
+        "sampler": "pair"
+      },
+      "selection_job": "745908"
+    }
+  }
+}

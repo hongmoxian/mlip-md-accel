@@ -1,0 +1,119 @@
+{
+  "schema": 1,
+  "arch": "sm_80",
+  "precision": "float32",
+  "experimental": true,
+  "spline_nodes": 4096,
+  "models": {
+    "a3e1476c59a50b54ff6286ae4c9297075a8bfe12d594b19c6a3eac4c5dfc4bbc": {
+      "name": "experimental-fixed4096-omat",
+      "cases": [
+        "sto5000"
+      ],
+      "data_sha256": {
+        "sto5000": "4b0d68599ec632d66b6acb78a0f7dcc753958c2074088d2e0f9fdc821ef4deb1"
+      },
+      "skin": 0.5,
+      "configuration": {
+        "r0": "r0-fixed-grid",
+        "r1": "r1-fixed-grid",
+        "rows": "auto",
+        "reuse": 1,
+        "cache": 1,
+        "guard": 1,
+        "flat": 1,
+        "device_neighbors": 1,
+        "profile": "speed",
+        "sampler": "pair",
+        "r1_blocks": 64,
+        "r0_blocks": 0
+      },
+      "runtime_environment": {
+        "MLIP_NODE_ORDER": "2",
+        "MLIP_EDGE_ORDER": "2",
+        "MLIP_INNER_SKIN": "0.15",
+        "MLIP_H1_GEMM": "0"
+      },
+      "qualification": {
+        "final_directory": "/home/wuzhihong/mlip-unified-dec10/matched4096-745908/final-omat-unified",
+        "acceptance_sha256": "5a8fab345e872fef98c1dd24595a3a54b8c89ace4305f7cdcd5a79c7f3505035",
+        "speedup": 1.3070285964720059,
+        "target": 1.2,
+        "performance_passed": true,
+        "numerical_passed": true
+      },
+      "module_recipe": {
+        "blocks": 64,
+        "r0_blocks": 3,
+        "r0_lower_gradients": false,
+        "path_groups": 1,
+        "factor_forces": false
+      }
+    },
+    "f872365fb6c50951e7daf28859e70bd23bc3f2bb565d86658dc98c38a6892046": {
+      "name": "experimental-fixed4096-off-next",
+      "cases": [
+        "water5184"
+      ],
+      "data_sha256": {
+        "water5184": "404b17e5ab87a3f2dbb086e7933b8ba1329e015792bceeeb617a2ea0e0e8bacf"
+      },
+      "skin": 0.5,
+      "configuration": {
+        "r0": "r0-fixed-grid",
+        "r1": "r1-fixed-grid",
+        "rows": "auto",
+        "reuse": 1,
+        "cache": 1,
+        "guard": 1,
+        "flat": 1,
+        "device_neighbors": 1,
+        "profile": "speed",
+        "sampler": "pair",
+        "r1_blocks": 64,
+        "r0_blocks": 0
+      },
+      "runtime_environment": {
+        "MLIP_NODE_ORDER": "2",
+        "MLIP_EDGE_ORDER": "2",
+        "MLIP_INNER_SKIN": "0.5",
+        "MLIP_H1_GEMM": "1",
+        "MLIP_NEXT_A1_GEMM": "1",
+        "MLIP_NEXT_HALF_EDGES": "1",
+        "MLIP_NEXT_READOUT": "0",
+        "MLIP_NEXT_H2_GEMM": "1"
+      },
+      "qualification": {
+        "final_directory": "/home/wuzhihong/mlip-unified-dec10/off-next-20261211/final-unmonitored",
+        "acceptance_sha256": "800df81452294c821483bab1147394195b5f62f8aa39f3df6f854399170b58e4",
+        "speedup": 1.0851122674523643,
+        "target": 1.2,
+        "performance_passed": false,
+        "numerical_passed": true,
+        "rounds": 5,
+        "warmup": 100,
+        "measured_steps": 1000,
+        "selection_sha256": "465253942ae61066b26b61c69cc4353b22dcf3b6b05a482899f51dafa0748578",
+        "replay_scope": "pair"
+      },
+      "module_recipe": {
+        "blocks": 64,
+        "r0_blocks": 3,
+        "r0_lower_gradients": true,
+        "path_groups": 1,
+        "factor_forces": false,
+        "off_next": {
+          "half_edges": true,
+          "angular_channels": false,
+          "forward_threads": 256
+        }
+      }
+    }
+  },
+  "common_native": {
+    "remote_executable": "/home/wuzhihong/mlip-unified-dec10/off-next-20261211/native-release/lmp-unified",
+    "sha256": "99dd5465c669da9144b983b58e5759b0840dba31a55dfd713505bca72362a5ef",
+    "omat_compatibility_record": "/home/wuzhihong/mlip-unified-dec10/off-next-20261211/release/checks/omat-audit.json"
+  },
+  "selection_note": "Latest OFF23 follow-up from job 746035; OMAT recipe and its five-process performance evidence remain unchanged. Both use the same optional native build. OFF23 target status is taken from its independent final paired trial. The original 8192-node preset is separate."
+}

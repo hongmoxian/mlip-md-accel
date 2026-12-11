@@ -22,11 +22,20 @@ def main():
                         help="use the FP64 V100 vector R1 reverse kernel for qualified Medium exports")
     parser.add_argument("--medium-onepass-l2-reg", action="store_true",
                         help="build dense Medium R0 one-pass and R1 edgewarp8 L2/register modules (sm_70, sm_80)")
+    parser.add_argument("--unified-medium", action="store_true",
+                        help="build independent row-aware Medium ablation modules, without Graph replay")
     parser.add_argument("--precision", choices=("float32", "float64"),
                         help="precision for --medium-onepass-l2-reg (default: float32)")
     args = parser.parse_args()
     if version("symmetrix-xl") != "0.2.0":
         parser.error("install Symmetrix-XL 0.2.0")
+    if args.unified_medium:
+        if (args.arch not in (70,80) or args.medium_onepass_l2_reg or args.medium_edgewarp8
+                or args.base_modules or args.with_m0 or args.spline_rows is False):
+            parser.error("--unified-medium builds its own row-aware sm70/sm80 Medium bundle; omit other module flags")
+        from mace_md_lab.xl_unified import build
+        build(args.model,args.out,args.arch,args.precision or "float32")
+        return
     if args.medium_onepass_l2_reg:
         if args.arch not in (70, 80) or args.medium_edgewarp8 or args.spline_rows or args.base_modules or args.with_m0:
             parser.error("--medium-onepass-l2-reg builds its own dense sm_70/sm_80 bundle; omit other module selection flags")

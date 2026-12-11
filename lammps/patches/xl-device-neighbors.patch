@@ -1,0 +1,259 @@
+--- a/mace_kokkos_factorized_lifecycle.cpp
++++ b/mace_kokkos_factorized_lifecycle.cpp
+@@ -4,6 +4,7 @@
+ #include <cmath>
+ #include <cstdint>
+ #include <cstdlib>
++#include <cstdio>
+ #include <exception>
+ #include <fstream>
+ #include <limits>
+@@ -140,6 +141,60 @@
+     auto host = Kokkos::create_mirror_view(active);
+     std::copy(values.begin(), values.end(), host.data());
+     Kokkos::deep_copy(execution_space, active, host);
++}
++
++// Complete a deterministic source-to-edge CSR from histograms in offsets[1..N].
++void fill_ordered_source_edges(
++    const Kokkos::DefaultExecutionSpace& factorized_execution_space,
++    const int num_nodes, const int num_edges, Kokkos::View<const int*> prepared_sources,
++    Kokkos::View<int*> direct_source_offsets, Kokkos::View<int*> direct_source_edges)
++{
++    Kokkos::parallel_scan(
++        "MACEKokkos::scan_periodic_source_offsets",
++        Kokkos::RangePolicy<Kokkos::DefaultExecutionSpace>(
++            factorized_execution_space, 0, num_nodes+1),
++        KOKKOS_LAMBDA (const int source, int& update, const bool final) {
++            update += direct_source_offsets(source);
++            if (final)
++                direct_source_offsets(source) = update;
++        });
++    auto direct_source_cursors = Kokkos::View<int*>(
++        Kokkos::view_alloc(
++            Kokkos::WithoutInitializing,
++            "Execution periodic direct source cursors"),
++        static_cast<std::size_t>(num_nodes)+1);
++    Kokkos::deep_copy(
++        factorized_execution_space,
++        direct_source_cursors, direct_source_offsets);
++    Kokkos::parallel_for(
++        "MACEKokkos::fill_periodic_direct_source_edges",
++        Kokkos::RangePolicy<Kokkos::DefaultExecutionSpace>(
++            factorized_execution_space, 0, num_edges),
++        KOKKOS_LAMBDA (const int edge) {
++            const int source = prepared_sources(edge);
++            const int offset = Kokkos::atomic_fetch_add(
++                &direct_source_cursors(source), 1);
++            direct_source_edges(offset) = edge;
++        });
++    Kokkos::parallel_for(
++        "MACEKokkos::sort_periodic_direct_source_edges",
++        Kokkos::RangePolicy<Kokkos::DefaultExecutionSpace>(
++            factorized_execution_space, 0, num_nodes),
++        KOKKOS_LAMBDA (const int source) {
++            const int begin = direct_source_offsets(source);
++            const int end = direct_source_offsets(source+1);
++            for (int index=begin+1; index<end; ++index) {
++                const int edge = direct_source_edges(index);
++                int insertion = index;
++                while (insertion > begin
++                    && direct_source_edges(insertion-1) > edge) {
++                    direct_source_edges(insertion) =
++                        direct_source_edges(insertion-1);
++                    --insertion;
++                }
++                direct_source_edges(insertion) = edge;
++            }
++        });
+ }
+ 
+ } // namespace
+@@ -2125,6 +2180,132 @@
+     Kokkos::View<const int*> neigh_indices,
+     Kokkos::View<const int*> neigh_types)
+ {
++    const char* opt_in = std::getenv("MLIP_DEVICE_GRAPH");
++    if (opt_in && std::string_view(opt_in) == "1"
++        && std::is_same_v<Precision, float> && factorized_direct_profile_requested()
++        && jit_device_plugin_ready() && !allow_fixed_workspace_ && !single_layer_readout
++        && !alchemical_weights_active() && !factorized_observer_enabled
++        && !execution_parameter_gradients_enabled
++        && factorized_distributed_phase == FactorizedDistributedPhase::idle
++        && num_nodes > 0 && num_neigh.extent(0) == std::size_t(num_nodes)
++        && node_types.extent(0) == num_neigh.extent(0)
++        && neigh_indices.extent(0) && neigh_indices.extent(0) == neigh_types.extent(0)) {
++        const auto start = std::chrono::steady_clock::now();
++        validate_graph_cardinality(num_nodes, num_nodes, neigh_indices.extent(0));
++        const int num_edges = static_cast<int>(neigh_indices.extent(0));
++        Kokkos::fence("Import LAMMPS local neighbor graph");
++        const auto host_types = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), node_types);
++        const auto host_degrees = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), num_neigh);
++        std::vector<int> types(host_types.data(), host_types.data()+num_nodes);
++        std::vector<int> degrees(host_degrees.data(), host_degrees.data()+num_nodes);
++        std::vector<int> first(num_nodes);
++        std::int64_t counted = 0;
++        for (int i=0; i<num_nodes; ++i) {
++            if (types[i]<0 || types[i]>=static_cast<int>(atomic_numbers_host.size())
++                || degrees[i]<0 || counted>num_edges)
++                throw std::invalid_argument("Invalid local graph metadata");
++            first[i] = static_cast<int>(counted);
++            counted += degrees[i];
++        }
++        if (counted != num_edges)
++            throw std::invalid_argument("Local neighbor counts disagree with edge extent");
++        using Range = Kokkos::RangePolicy<Kokkos::DefaultExecutionSpace>;
++        int invalid = 0;
++        auto& space = factorized_execution_space;
++        Kokkos::parallel_reduce("Validate local graph sources", Range(space,0,num_edges),
++            KOKKOS_LAMBDA(const int e, int& errors) {
++                const int src = neigh_indices(e);
++                errors += src<0 || src>=num_nodes || node_types(src)!=neigh_types(e);
++            }, invalid);
++        if (invalid)
++            throw std::invalid_argument("Local source indices or element types disagree");
++
++        invalidate_factorized_prepared_graph();
++        release_dual_layer_source_schedule();
++        select_low_memory_policy_for_graph(num_nodes, num_nodes, num_edges, degrees);
++        const auto replacements = factorized_graph_device_replacement_count;
++        reserve_factorized_graph_device_capacity(num_nodes, num_nodes, num_edges, 0, 0);
++        reserve_execution_geometry_workspace(num_edges);
++        if (A0_scaled && r0_supports_low_memory()
++            && standard_r0_density_state.extent(0) != std::size_t(num_nodes))
++            Kokkos::realloc(standard_r0_density_state, num_nodes);
++
++        const auto prefix = [] (Kokkos::View<int*> storage, std::size_t size) -> Kokkos::View<int*> {
++            return Kokkos::subview(storage, Kokkos::make_pair(std::size_t(0), size));
++        };
++        execution_source_chunk_offsets = {};
++        execution_source_edges = {};
++        execution_prepared_node_types = prefix(execution_prepared_node_types_storage,num_nodes);
++        execution_prepared_feature_types = prefix(execution_prepared_feature_types_storage,num_nodes);
++        execution_prepared_num_neigh = prefix(execution_prepared_num_neigh_storage,num_nodes);
++        execution_prepared_neigh_indices = prefix(execution_prepared_neigh_indices_storage,num_edges);
++        execution_prepared_neigh_types = prefix(execution_prepared_neigh_types_storage,num_edges);
++        Kokkos::deep_copy(space, execution_prepared_node_types, node_types);
++        Kokkos::deep_copy(space, execution_prepared_feature_types, node_types);
++        Kokkos::deep_copy(space, execution_prepared_num_neigh, num_neigh);
++        Kokkos::deep_copy(space, execution_prepared_neigh_indices, neigh_indices);
++        Kokkos::deep_copy(space, execution_prepared_neigh_types, neigh_types);
++        std::vector<int> identity(num_nodes);
++        std::iota(identity.begin(),identity.end(),0);
++        copy_int_prefix(space,execution_prepared_receiver_feature_indices_storage,
++                        execution_prepared_receiver_feature_indices,identity);
++        copy_int_prefix(space,streamed_first_neigh_storage,streamed_first_neigh,first);
++        const auto receivers = execution_edge_receivers = prefix(execution_edge_receivers_storage,num_edges);
++        const auto offsets = execution_direct_source_offsets = prefix(execution_direct_source_offsets_storage,num_nodes+1);
++        const auto edges = execution_direct_source_edges = prefix(execution_direct_source_edges_storage,num_edges);
++        const auto starts = streamed_first_neigh;
++        Kokkos::deep_copy(space,offsets,0);
++        Kokkos::parallel_for("Local graph receiver and source degrees",Range(space,0,num_nodes),
++            KOKKOS_LAMBDA(const int row) {
++                const int end = starts(row)+num_neigh(row);
++                for (int e=starts(row); e<end; ++e) {
++                    receivers(e) = row;
++                    Kokkos::atomic_fetch_add(&offsets(neigh_indices(e)+1),1);
++                }
++            });
++        fill_ordered_source_edges(space,num_nodes,num_edges,neigh_indices,offsets,edges);
++        factorized_chunk_size = select_factorized_chunk_size(num_nodes,num_nodes,num_edges,degrees);
++        const int chunks = 1+(num_nodes-1)/factorized_chunk_size;
++        std::vector<int> chunk_offsets(chunks+1,num_edges);
++        int max_chunk_edges = 0;
++        for (int c=chunks-1; c>=0; --c) {
++            chunk_offsets[c] = first[c*factorized_chunk_size];
++            max_chunk_edges = std::max(max_chunk_edges,chunk_offsets[c+1]-chunk_offsets[c]);
++        }
++        execution_schedule_num_neigh_host = degrees;
++        execution_schedule_neigh_indices_host.clear();
++        execution_prepared_neigh_indices_host.clear();
++        execution_prepared_neigh_types_host.clear();
++        execution_prepared_receiver_feature_indices_host = std::move(identity);
++        execution_prepared_node_types_host = types;
++        execution_prepared_feature_types_host = std::move(types);
++        execution_prepared_num_neigh_host = std::move(degrees);
++        execution_receiver_offsets_host = std::move(first);
++        execution_chunk_edge_offsets_host = std::move(chunk_offsets);
++        execution_schedule_num_nodes = execution_schedule_num_feature_nodes = num_nodes;
++        execution_prepared_num_feature_nodes = num_nodes;
++        execution_schedule_num_chunks = chunks;
++        factorized_schedule_build_count += 1;
++        factorized_coupling_capacity_bytes = sizeof(Precision)*std::size_t(max_chunk_edges)
++            *std::size_t(factorized_max_coupling_columns);
++        factorized_schedule_bytes = sizeof(int)*(offsets.size()+edges.size()+receivers.size()+starts.size());
++        update_factorized_workspace_accounting();
++        plan_factorized_reverse_cache();
++        if (use_factorized_direct_inference()) release_factorized_stateful_workspace();
++        factorized_schedule_dirty = false;
++        space.fence("Local GPU graph ready");
++        ++factorized_preparation_fence_count;
++        if (factorized_graph_device_replacement_count == replacements)
++            ++factorized_graph_device_update_count;
++        if (++factorized_graph_generation_counter == 0) ++factorized_graph_generation_counter;
++        factorized_prepared_graph_generation = factorized_graph_generation_counter;
++        ++factorized_prepared_graph_count;
++        factorized_last_graph_prepare_ms = std::chrono::duration<double,std::milli>(
++            std::chrono::steady_clock::now()-start).count();
++        std::fprintf(stderr,"MLIP_DEVICE_GRAPH nodes=%d edges=%d generation=%llu\n",
++                     num_nodes,num_edges,static_cast<unsigned long long>(factorized_prepared_graph_generation));
++        return factorized_prepared_graph_generation;
++    }
+     return prepare_factorized_graph_device(
+         num_nodes, num_nodes, node_types, num_neigh, neigh_indices, neigh_types);
+ }
+@@ -2347,52 +2528,8 @@
+                 }
+             });
+         if (source_schedule_required) {
+-            Kokkos::parallel_scan(
+-                "MACEKokkos::scan_periodic_source_offsets",
+-                Kokkos::RangePolicy<decltype(factorized_execution_space)>(
+-                    factorized_execution_space, 0, num_nodes+1),
+-                KOKKOS_LAMBDA (const int source, int& update, const bool final) {
+-                    update += direct_source_offsets(source);
+-                    if (final)
+-                        direct_source_offsets(source) = update;
+-                });
+-            auto direct_source_cursors = Kokkos::View<int*>(
+-                Kokkos::view_alloc(
+-                    Kokkos::WithoutInitializing,
+-                    "Execution periodic direct source cursors"),
+-                static_cast<std::size_t>(num_nodes)+1);
+-            Kokkos::deep_copy(
+-                factorized_execution_space,
+-                direct_source_cursors, direct_source_offsets);
+-            Kokkos::parallel_for(
+-                "MACEKokkos::fill_periodic_direct_source_edges",
+-                Kokkos::RangePolicy<decltype(factorized_execution_space)>(
+-                    factorized_execution_space, 0, num_edges),
+-                KOKKOS_LAMBDA (const int edge) {
+-                    const int source = prepared_sources(edge);
+-                    const int offset = Kokkos::atomic_fetch_add(
+-                        &direct_source_cursors(source), 1);
+-                    direct_source_edges(offset) = edge;
+-                });
+-            Kokkos::parallel_for(
+-                "MACEKokkos::sort_periodic_direct_source_edges",
+-                Kokkos::RangePolicy<decltype(factorized_execution_space)>(
+-                    factorized_execution_space, 0, num_nodes),
+-                KOKKOS_LAMBDA (const int source) {
+-                    const int begin = direct_source_offsets(source);
+-                    const int end = direct_source_offsets(source+1);
+-                    for (int index=begin+1; index<end; ++index) {
+-                        const int edge = direct_source_edges(index);
+-                        int insertion = index;
+-                        while (insertion > begin
+-                            && direct_source_edges(insertion-1) > edge) {
+-                            direct_source_edges(insertion) =
+-                                direct_source_edges(insertion-1);
+-                            --insertion;
+-                        }
+-                        direct_source_edges(insertion) = edge;
+-                    }
+-                });
++            fill_ordered_source_edges(factorized_execution_space,num_nodes,num_edges,
++                                      prepared_sources,direct_source_offsets,direct_source_edges);
+         }
+     }
+ 
